@@ -1,0 +1,15 @@
+{
+ "name": "Farm register",
+ "short_name": "Farm",
+ "start_url": "./",
+ "display": "standalone",
+ "background_color": "#eef1ea",
+ "theme_color": "#2f5d3a",
+ "icons": [
+  {
+   "src": "icon.svg",
+   "sizes": "any",
+   "type": "image/svg+xml"
+  }
+ ]
+}
