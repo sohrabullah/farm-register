@@ -77,7 +77,7 @@ function render() {
   const left = daysBetween(today(), settings().eidDate);
   $('f-eid').textContent = left >= 0 ? left : 'Passed';
   for (const b of $('tabs').children) b.setAttribute('aria-current', b.dataset.tab === state.tab ? 'page' : 'false');
-  $('view').innerHTML = VIEWS[state.tab](s);
+  $('view').innerHTML = (HOSTED && needsAccounts() ? banner() : '') + VIEWS[state.tab](s);
   trim($('view'));
 }
 
@@ -285,6 +285,7 @@ const SHEETS = {
       await saveSettings({ tasks: [...tasks().filter((t) => t.id !== id), { id, slot: val('slot'), title: val('title'), from: today(), until: '', every, date: every === 'day' ? '' : val('first') }] });
     } },
 };
+const ACCOUNT_SHEETS = ['signup', 'finish', 'login', 'password', 'payout', 'send'];
 const jobOn = (arg) => dayTasks(arg.split('|')[0]).find((t) => t.id === arg.split('|')[1]) || {};
 
 function payout(type, title) {
@@ -313,7 +314,7 @@ function openSheet(name, arg) {
   state.sheet = { name, arg, id: uid() };
   const kept = state.sheet;
   const title = typeof def.title === 'function' ? def.title(arg) : def.title;
-  const canSave = def.save && maySheet(name) && (name === 'join' || state.role !== 'viewer' || name === 'month') && (!def.canSave || def.canSave(arg));
+  const canSave = def.save && maySheet(name) && (state.role !== 'viewer' || ACCOUNT_SHEETS.includes(name) || name === 'month') && (!def.canSave || def.canSave(arg));
   $('sheet').innerHTML = `<div class="row"><h2 style="margin:0">${esc(title)}</h2><button data-do="close">Close</button></div>
     <form id="form">${def.body(arg)}<p id="error" role="alert"></p>
     ${canSave ? `<div class="actions"><button type="submit" class="primary" id="save">${def.saveLabel || 'Save'}</button></div>` : ''}</form>`;
@@ -324,7 +325,7 @@ function openSheet(name, arg) {
   trim($('sheet'));
   def.after?.(arg, kept);
 }
-function closeSheet() { state.sheet = null; $('veil').hidden = true; render(); }
+function closeSheet() { state.sheet = null; $('sheet').innerHTML = ''; $('veil').hidden = true; render(); }
 
 /* ---------- events ---------- */
 document.addEventListener('submit', async (ev) => {
