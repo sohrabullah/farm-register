@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="referrer" content="no-referrer">
 <title>Farm register</title>
 <meta name="claude:search" content="A phone-friendly farm register for sheep, goats and cattle: keep each animal's record, tick a daily checklist, enter money in and out, and see each partner's share of profit. Also a farm diary, livestock accounts book or Qurbani animal tracker.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -59,6 +61,11 @@ nav button[aria-current="page"]{color:var(--accent);font-weight:700;box-shadow:i
 .paper{border-top:1px solid var(--line);margin-top:8px;padding-top:4px;overflow-wrap:anywhere}.paper p,.paper h3{margin:8px 0}.paper .li{padding-left:14px}.paper .sign{margin-top:18px}
 .seg{display:flex;margin-top:14px}.seg button{flex:1;border-radius:0}.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0}.seg button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:700}
 #customBox[hidden]{display:none}
+body.gate .figures,body.gate nav{display:none}
+.terms{max-height:240px;overflow-y:auto;white-space:pre-wrap;font-size:14px}
+img.proof{display:block;max-width:100%;border:1px solid var(--line);border-radius:8px;margin:8px 0}
+a.button{display:flex;flex:1 1 140px;justify-content:center;align-items:center;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--good);font-weight:700;text-decoration:none;padding:8px 14px}
+.urdu{line-height:2.1;text-align:right}
 #error{color:var(--bad);font-weight:700;margin-top:10px}
 #toast{position:fixed;left:16px;right:16px;top:12px;max-width:528px;margin:0 auto;background:var(--ink);color:var(--bg);border-radius:8px;padding:10px 14px;z-index:3}
 </style>
@@ -83,7 +90,8 @@ nav button[aria-current="page"]{color:var(--accent);font-weight:700;box-shadow:i
 <script src="screens.js"></script>
 <script src="app.js"></script>
 <script src="cloud.js"></script>
+<script src="account.js"></script>
+<script src="admin.js"></script>
 <script src="start.js"></script>
-<script>if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');</script>
 </body>
 </html>
