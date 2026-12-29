@@ -58,8 +58,9 @@ function cloudDb() {
     busy = true;
     try {
       const before = writes;
-      const me = (await rest('members?select=name,role&user_id=eq.' + cloud.userId))[0];
-      if (!me) { forget(); location.reload(); return; } // the owner removed this login
+      const [role, account] = await Promise.all([rest('rpc/my_role', { body: {} }), rest('accounts?select=status,name&user_id=eq.' + cloud.userId)]);
+      if (!role || account[0]?.status !== 'approved') { localStorage.removeItem(CACHE); location.reload(); return; } // removed or blocked
+      const me = { role, name: account[0].name };
       const next = new Map();
       for (let offset = 0; ; offset += 1000) {
         const page = await rest(`records?select=path,data&order=path&limit=1000&offset=${offset}`);
@@ -71,7 +72,7 @@ function cloudDb() {
       state.role = me.role;
       rows = next; loaded = true; saveCache(); emit();
     } catch (err) {
-      if (err.status === 400 || err.status === 401) { if (!loaded) fail('Please sign in again.'); forget(); toast('Please sign in again. Reload the page.'); }
+      if (err.status === 400 || err.status === 401) { forget(); location.reload(); }
       else if (!loaded) fail('Cannot reach the shared register. Check your internet and reload.');
       else if (!state.offlineSaid) { state.offlineSaid = true; toast('No internet: showing the last copy. Saving needs internet.'); }
     } finally { busy = false; }
@@ -94,7 +95,7 @@ function cloudDb() {
       onSnapshot(cb) { watch(() => cb(snap(path))); },
       async set(data) {
         const history = /^(books|stock)\//.test(path);
-        await rest('records?on_conflict=path', { body: { path, data }, prefer: `resolution=${history ? 'ignore' : 'merge'}-duplicates,return=minimal` });
+        await rest('records?on_conflict=farm,path', { body: { path, data }, prefer: `resolution=${history ? 'ignore' : 'merge'}-duplicates,return=minimal` });
         writes += 1;
         rows.set(path, data); saveCache(); emit();
       },
@@ -105,7 +106,7 @@ function cloudDb() {
 /* what each role may open; the database enforces the same rules */
 const VIEW_SHEETS = ['lamb', 'paper', 'entry', 'month'];
 const OWNER_SHEETS = ['addPartner', 'shares', 'partner', 'eid', 'invite'];
-const maySheet = (name) => (state.role === 'viewer' ? VIEW_SHEETS.includes(name) : state.role === 'manager' ? !OWNER_SHEETS.includes(name) : true);
+const maySheet = (name) => (['tour', 'password', 'pay', 'choose', 'send', 'mypayments', 'news'].includes(name) || ACCOUNT_SHEETS.includes(name) ? true : state.role === 'viewer' ? VIEW_SHEETS.includes(name) : state.role === 'manager' ? !OWNER_SHEETS.includes(name) : true);
 function trim(root) {
   if (!state.role || state.role === 'owner') return;
   root.querySelectorAll('[data-do="open"]').forEach((b) => { if (!maySheet(b.dataset.sheet)) b.remove(); });
@@ -114,12 +115,8 @@ function trim(root) {
 }
 
 function sharedCard() {
-  if (!HOSTED) return '<div class="card"><h3>Separate partner logins</h3><small>Logins work on the website version. Save a Full backup here, open the website, set up the shared register, then restore the backup there.</small></div>';
-  if (!cloud?.refresh) return `<div class="card"><h3>Shared register with separate logins</h3><small>Each partner signs in on their own phone and sees the same records.</small>
-    <div class="actions"><button class="primary" data-do="open" data-sheet="join">Set up or join</button></div></div>`;
-  return `<div class="card"><h3>Shared register</h3><small>Signed in as ${esc(cloud.name)} (${esc(cloud.email)}).<br>${esc(ROLES[state.role] || '')}. Saving needs internet.</small>
-    <div class="actions">${state.role === 'owner' ? '<button class="primary" data-do="open" data-sheet="invite">Add partner login</button><button data-do="open" data-sheet="logins">Who can sign in</button>' : ''}
-    <button data-do="signout">Sign out</button></div></div>`;
+  if (!HOSTED) return '<div class="card"><h3>Separate partner logins</h3><small>Logins work on the website version. Save a Full backup here, open the website, sign up, then restore the backup there.</small></div>';
+  return needsAccounts() && acc.me ? accountCard() : '';
 }
 
 const inviteLink = (code) => `${location.origin}${location.pathname}#join=${btoa(JSON.stringify({ u: cloud.url, k: cloud.key, c: code }))}`;
@@ -130,41 +127,6 @@ if (HOSTED && location.hash.startsWith('#join=')) {
 }
 
 Object.assign(SHEETS, {
-  join: { title: () => 'Shared register', saveLabel: 'Continue', quiet: true,
-    body: () => (invited ? '<p class="note">You were invited. Create your account to join.</p>'
-      : `<p><small>${PROJECT ? 'The first account becomes the owner.' : 'The owner does the set-up once (see the SETUP steps).'} Partners should open the invite link instead.</small></p>`) +
-      `<div ${invited || PROJECT ? 'hidden' : ''}>${field('url', 'Project URL', 'url', invited?.u || cloud?.url || PROJECT?.url || '', 'placeholder="https://xxxx.supabase.co"')}
-      ${field('key', 'Publishable key', 'text', invited?.k || cloud?.key || PROJECT?.key || '', 'autocomplete="off" placeholder="sb_publishable_..."')}</div>
-      <div ${invited ? 'hidden' : ''}>${field('code', 'Invite code (leave empty if you are the owner)', 'text', invited?.c || '', 'autocomplete="off"')}</div>` +
-      select('mode', 'Account', [['new', 'Create my account'], ['old', 'I already have an account']], 'new') +
-      field('myname', 'Your name') + field('email', 'Email', 'email', '', 'autocomplete="username"') +
-      field('password', 'Choose a password for this app (8 or more)', 'password', '', 'autocomplete="current-password"') +
-      '<p><small>Do not use your Google or bank password.</small></p>',
-    async save() {
-      const url = val('url').replace(/\/+$/, ''), key = val('key'), email = val('email'), password = $('password').value, name = val('myname');
-      if (!goodProject(url)) throw new Error('The Project URL should look like https://xxxx.supabase.co');
-      if (!/^sb_publishable_[\w-]+$/.test(key)) throw new Error('Use the publishable key (starts with sb_publishable_). Never put a secret key here.');
-      if (!name) throw new Error('Write your name.');
-      if (!email || password.length < 8) throw new Error('Enter your email and a password of 8 or more characters.');
-      cloud = { url, key };
-      try {
-        const reply = await call(val('mode') === 'new' ? '/auth/v1/signup' : '/auth/v1/token?grant_type=password', { body: { email, password } });
-        if (!reply.access_token) throw new Error('Supabase asks to confirm the email first. The owner should turn off “Confirm email” (see SETUP), then try again.');
-        session(reply);
-        const me = (await rest('members?select=name,role&user_id=eq.' + cloud.userId))[0];
-        if (!me) {
-          if (val('code')) await rest('rpc/join_with_invite', { body: { invite: val('code'), my_name: name } });
-          else await rest('rpc/claim_owner', { body: { my_name: name } });
-        }
-        const now = (await rest('members?select=name,role&user_id=eq.' + cloud.userId))[0];
-        Object.assign(cloud, now);
-        if (now.role === 'owner' && !(await rest('records?select=path&path=eq.settings/main')).length) {
-          await rest('records?on_conflict=path', { body: { path: 'settings/main', data: DEFAULT_SETTINGS }, prefer: 'resolution=ignore-duplicates,return=minimal' });
-        }
-      } catch (err) { cloud = stored(CLOUD); throw err; }
-      keep(); localStorage.removeItem(CACHE);
-      location.reload();
-    } },
   invite: { title: () => 'Add partner login', saveLabel: 'Make invite',
     body: () => select('role', 'What this person may do', [['viewer', ROLES.viewer], ['manager', ROLES.manager]], 'viewer') + '<small>The invite works once, for one person, for 7 days.</small>', quiet: true,
     async save() {
