@@ -71,6 +71,10 @@ nav button[aria-current="page"]{color:var(--accent);font-weight:700;box-shadow:i
 .paper{border-top:1px solid var(--line);margin-top:8px;padding-top:4px;overflow-wrap:anywhere}.paper p,.paper h3{margin:8px 0}.paper .li{padding-left:14px}.paper .sign{margin-top:18px}
 .seg{display:flex;margin-top:14px}.seg button{flex:1;border-radius:0}.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0}.seg button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:700}
 #customBox[hidden]{display:none}
+body.no-money .figures{display:none}
+dl.no-money-rows>:nth-child(n+3):nth-child(-n+10){display:none}
+summary{cursor:pointer;font-weight:700;min-height:32px}
+#sheet label+a.button,a.button{overflow-wrap:anywhere}
 body.gate .figures,body.gate nav{display:none}
 .terms{max-height:240px;overflow-y:auto;white-space:pre-wrap;font-size:14px}
 img.proof{display:block;max-width:100%;border:1px solid var(--line);border-radius:8px;margin:8px 0}
@@ -114,6 +118,9 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent);background:va
 nav{box-shadow:0 -3px 12px rgba(0,0,0,.08)}
 nav button{line-height:1.3}
 nav button::before{display:block;font-size:21px;margin-bottom:1px}
+nav button[hidden]{display:none}
+nav button[data-tab="home"]::before{content:'\1F3E0'}
+nav button[data-tab="team"]::before{content:'\1F465'}
 nav button[data-tab="today"]::before{content:'\2705'}
 nav button[data-tab="lambs"]::before{content:'\1F411'}
 nav button[data-tab="money"]::before{content:'\1F4B0'}
@@ -135,7 +142,7 @@ nav button[aria-current="page"]{background:var(--good-bg)}
 </header>
 <main id="view"><p class="note">Loading your records…</p></main>
 <nav id="tabs">
-  <button data-tab="today">Today</button><button data-tab="lambs">Animals</button><button data-tab="money">Money</button><button data-tab="feed">Feed</button><button data-tab="partners">Partners</button><button data-tab="forms">Forms</button><button data-tab="more">More</button>
+  <button data-tab="home" hidden>Home</button><button data-tab="today">Today</button><button data-tab="lambs">Animals</button><button data-tab="money">Money</button><button data-tab="feed">Feed</button><button data-tab="partners">Partners</button><button data-tab="forms">Forms</button><button data-tab="team" hidden>Team</button><button data-tab="more">More</button>
 </nav>
 <div id="veil" hidden><div id="sheet" role="dialog" aria-modal="true"></div></div>
 <div id="toast" role="status" hidden></div>
@@ -144,6 +151,8 @@ nav button[aria-current="page"]{background:var(--good-bg)}
 <script src="app.js"></script>
 <script src="cloud.js"></script>
 <script src="account.js"></script>
+<script src="team.js"></script>
+<script src="invest.js"></script>
 <script src="admin.js"></script>
 <script src="help.js"></script>
 <script src="start.js"></script>
