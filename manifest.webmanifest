@@ -3,8 +3,8 @@
  "short_name": "Farm",
  "start_url": "./",
  "display": "standalone",
- "background_color": "#eef1ea",
- "theme_color": "#2f5d3a",
+ "background_color": "#f1f7f0",
+ "theme_color": "#166534",
  "icons": [
   {
    "src": "icon.svg",
