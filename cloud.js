@@ -1,8 +1,7 @@
 /* ---------- shared register with separate logins, website version only ---------- */
 // Data lives in the owner's own Supabase project. The password is sent only to Supabase and is
-// never stored; the phone keeps a session token. Roles are enforced by the database (db/supabase.sql).
+// never stored; the phone keeps a session token. Roles are enforced by the database (db/tenants.sql).
 const CLOUD = 'farmcloud', CACHE = 'farmcloud:cache';
-const ROLES = { owner: 'Owner: everything, including partner logins', manager: 'Manager: records daily work and money', viewer: 'View only: sees everything, changes nothing' };
 const stored = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 let cloud = HOSTED ? stored(CLOUD) : null;
 const keep = () => localStorage.setItem(CLOUD, JSON.stringify(cloud));
@@ -58,14 +57,23 @@ function cloudDb() {
     busy = true;
     try {
       const before = writes;
-      const [role, account] = await Promise.all([rest('rpc/my_role', { body: {} }), rest('accounts?select=status,name&user_id=eq.' + cloud.userId)]);
-      if (!role || account[0]?.status !== 'approved') { localStorage.removeItem(CACHE); location.reload(); return; } // removed or blocked
-      const me = { role, name: account[0].name };
+      const access = await rest('rpc/my_access', { body: {} });
+      // removed, blocked, suspended or moved to another business: start again from the sign-in checks
+      if (!access.farm || access.farm !== cloud.info2?.farm || access.role !== cloud.role) { localStorage.removeItem(CACHE); location.reload(); return; }
+      const me = { role: access.role, name: access.account.name, info2: access };
       const next = new Map();
       for (let offset = 0; ; offset += 1000) {
         const page = await rest(`records?select=path,data&order=path&limit=1000&offset=${offset}`);
         for (const r of page) next.set(r.path, r.data);
         if (page.length < 1000) break;
+      }
+      // people without money access get the job list, the Eid date and which animals are on the farm
+      if (!access.permissions.includes('finance.view')) {
+        const ops = await rest('rpc/farm_ops', { body: {} });
+        if (ops) {
+          next.set('settings/main', { ...(ops.tasks ? { tasks: ops.tasks } : {}), ...(ops.eidDate ? { eidDate: ops.eidDate } : {}) });
+          for (const e of ops.entries) next.set(`books/${e.date.slice(0, 4)}/entries/${e.id}`, { ...e, amount: 0, note: '' });
+        }
       }
       if (before !== writes) return; // something was saved meanwhile: the next round brings it
       Object.assign(cloud, me); keep();
@@ -110,14 +118,23 @@ function cloudDb() {
 }
 
 /* what each role may open; the database enforces the same rules */
-const VIEW_SHEETS = ['lamb', 'paper', 'entry', 'month'];
-const OWNER_SHEETS = ['addPartner', 'shares', 'partner', 'eid', 'invite'];
-const maySheet = (name) => (['tour', 'password', 'pay', 'choose', 'send', 'mypayments', 'news'].includes(name) || ACCOUNT_SHEETS.includes(name) ? true : state.role === 'viewer' ? VIEW_SHEETS.includes(name) : state.role === 'manager' ? !OWNER_SHEETS.includes(name) : true);
+const SHEET_PERMS = { capital: 'finance.edit', expense: 'finance.edit', buy: 'finance.edit', sale: 'finance.edit', death: 'finance.edit', distribution: 'finance.edit', reinvest: 'finance.edit',
+  capital_return: 'finance.edit', entry: 'finance.view', eid: 'finance.edit', addPartner: 'finance.edit', shares: 'finance.edit', partner: 'finance.edit', weight: 'animals.health', health: 'animals.health',
+  scholar: 'animals.edit', editAnimal: 'animals.edit', lamb: 'animals.view', plan: 'animals.edit', task: 'operations.edit', tasks: 'tasks.manage', newFeed: 'feed.edit', feedEdit: 'feed.edit',
+  feedBuy: 'finance.edit', feedGrow: 'feed.edit', feedUse: 'feed.edit', feedFix: 'feed.edit', move: 'feed.view', newPaper: 'documents.edit', signPaper: 'documents.edit', paper: 'documents.view',
+  month: 'finance.view', email: 'finance.view' };
+// opening is one thing, saving another
+const SAVE_PERMS = { entry: 'finance.edit', move: 'feed.edit', paper: 'documents.edit' };
+const maySheet = (name) => !SHEET_PERMS[name] || can(SHEET_PERMS[name]);
+const maySave = (name) => !SAVE_PERMS[name] || can(SAVE_PERMS[name]);
+const DO_PERMS = [['[data-do="reviews"],[data-do="drop"]', 'tasks.manage'], ['[data-do="leave"],[data-what="partner"],[data-do="del"][data-what="animal"]', 'finance.edit'],
+  ['[data-do="cancelPaper"],[data-do="del"][data-what="paper"]', 'documents.edit'], ['[data-do="del"][data-what="weight"],[data-do="del"][data-what="health"]', 'animals.health'],
+  ['[data-do="del"][data-what="feed"]', 'feed.edit']];
 function trim(root) {
-  if (!state.role || state.role === 'owner') return;
+  if (!state.role) return;
   root.querySelectorAll('[data-do="open"]').forEach((b) => { if (!maySheet(b.dataset.sheet)) b.remove(); });
-  const gone = state.role === 'viewer' ? '[data-do="reviews"],[data-do="drop"],[data-do="leave"],[data-do="cancelPaper"],[data-do="del"],#restore' : '[data-do="leave"],[data-what="partner"],[data-what="invites"],#restore';
-  root.querySelectorAll(gone).forEach((el) => (el.id === 'restore' ? el.closest('.card') : el).remove());
+  for (const [selector, perm] of DO_PERMS) if (!can(perm)) root.querySelectorAll(selector).forEach((el) => el.remove());
+  if (!can('business.manage') || !can('finance.edit')) root.querySelector('#restore')?.closest('.card').remove();
 }
 
 function sharedCard() {
@@ -127,45 +144,22 @@ function sharedCard() {
 
 const inviteLink = (code) => `${location.origin}${location.pathname}#join=${btoa(JSON.stringify({ u: cloud.url, k: cloud.key, c: code }))}`;
 let invited = null;
+// an invitation opened before logging in is remembered through the reload
+if (HOSTED) { try { invited = JSON.parse(sessionStorage.getItem('invite')); sessionStorage.removeItem('invite'); } catch { /* none */ } }
 if (HOSTED && location.hash.startsWith('#join=')) {
   try { invited = JSON.parse(atob(location.hash.slice(6))); } catch { invited = null; }
   history.replaceState(null, '', location.pathname);
 }
 
-DELETES.invites = async () => {
-  const n = Number(await rest('rpc/cancel_invites', { body: {} }));
-  toast(n ? `${n} invite link${n > 1 ? 's' : ''} cancelled` : 'There were no unused invite links');
-  openSheet('logins');
-};
-
-Object.assign(SHEETS, {
-  invite: { title: () => 'Add partner login', saveLabel: 'Make invite',
-    body: () => select('role', 'What this person may do', [['viewer', ROLES.viewer], ['manager', ROLES.manager]], 'viewer') + '<small>The invite works once, for one person, for 7 days.</small>', quiet: true,
-    async save() {
-      const code = await rest('rpc/make_invite', { body: { for_role: val('role') } });
-      return ['invited', code];
-    } },
-  invited: { title: () => 'Invite link', body: (code) => `<p>Send this link only to that person.</p><textarea id="link" rows="5" readonly>${esc(inviteLink(code))}</textarea>
-    <div class="actions"><button type="button" class="primary" data-do="copylink">Copy link</button></div>` },
-  logins: { title: () => 'Who can sign in', body: () => '<div id="people-list"><small>Loading…</small></div>',
-    async after() {
-      try {
-        const list = await rest('members?select=user_id,name,role&order=role');
-        if (!$('people-list')) return;
-        $('people-list').innerHTML = `<div class="actions">${delButton('invites', '', 'Cancel unused invite links')}</div>` + list.map((m) => `<div class="row card"><span><b>${esc(m.name)}</b><br><small>${esc(ROLES[m.role])}</small></span>${m.role === 'owner' ? '' : `<button type="button" class="danger" data-do="unlink" data-id="${esc(m.user_id)}">Remove</button>`}</div>`).join('');
-      } catch (err) { if ($('people-list')) $('people-list').textContent = err.message; }
-    } },
-});
-
 document.addEventListener('click', async (ev) => {
   const b = ev.target.closest('button');
-  if (!b || !['signout', 'copylink', 'unlink'].includes(b.dataset.do)) return;
+  if (!b || !['signout', 'copylink'].includes(b.dataset.do)) return;
   try {
-    if (b.dataset.do === 'signout') { forget(); location.reload(); }
-    else if (b.dataset.do === 'copylink') {
+    if (b.dataset.do === 'signout') { forget(); sessionStorage.clear(); location.reload(); }
+    else {
       $('link').select();
       try { await navigator.clipboard.writeText($('link').value); } catch { document.execCommand('copy'); }
-      toast('Link copied');
-    } else { if (!sure(b)) return; b.disabled = true; await rest('rpc/remove_member', { body: { who: b.dataset.id } }); openSheet('logins'); }
-  } catch (err) { b.disabled = false; toast(err.message); }
+      toast('Copied');
+    }
+  } catch (err) { toast(err.message); }
 });
