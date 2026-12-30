@@ -17,6 +17,7 @@ function localDb() {
   };
   return { collection, doc: (path) => ({
     async set(d) { try { localStorage.setItem(prefix + path, JSON.stringify(d)); } catch { throw new Error('This phone has no space left to save.'); } emit(); },
+    async delete() { localStorage.removeItem(prefix + path); emit(); },
     onSnapshot(cb) { watch(() => cb(snap(path))); },
   }) };
 }
