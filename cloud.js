@@ -99,6 +99,12 @@ function cloudDb() {
         writes += 1;
         rows.set(path, data); saveCache(); emit();
       },
+      async delete() {
+        const gone = await rest('records?path=eq.' + encodeURIComponent(path), { method: 'DELETE', prefer: 'return=representation' });
+        if (!gone?.length && rows.has(path)) throw new Error('Not deleted. It may be signed or already used.');
+        writes += 1;
+        rows.delete(path); saveCache(); emit();
+      },
     }),
   };
 }
@@ -110,7 +116,7 @@ const maySheet = (name) => (['tour', 'password', 'pay', 'choose', 'send', 'mypay
 function trim(root) {
   if (!state.role || state.role === 'owner') return;
   root.querySelectorAll('[data-do="open"]').forEach((b) => { if (!maySheet(b.dataset.sheet)) b.remove(); });
-  const gone = state.role === 'viewer' ? '[data-do="reviews"],[data-do="drop"],[data-do="leave"],[data-do="cancelPaper"],#restore' : '[data-do="leave"],#restore';
+  const gone = state.role === 'viewer' ? '[data-do="reviews"],[data-do="drop"],[data-do="leave"],[data-do="cancelPaper"],[data-do="del"],#restore' : '[data-do="leave"],[data-what="partner"],[data-what="invites"],#restore';
   root.querySelectorAll(gone).forEach((el) => (el.id === 'restore' ? el.closest('.card') : el).remove());
 }
 
@@ -126,6 +132,12 @@ if (HOSTED && location.hash.startsWith('#join=')) {
   history.replaceState(null, '', location.pathname);
 }
 
+DELETES.invites = async () => {
+  const n = Number(await rest('rpc/cancel_invites', { body: {} }));
+  toast(n ? `${n} invite link${n > 1 ? 's' : ''} cancelled` : 'There were no unused invite links');
+  openSheet('logins');
+};
+
 Object.assign(SHEETS, {
   invite: { title: () => 'Add partner login', saveLabel: 'Make invite',
     body: () => select('role', 'What this person may do', [['viewer', ROLES.viewer], ['manager', ROLES.manager]], 'viewer') + '<small>The invite works once, for one person, for 7 days.</small>', quiet: true,
@@ -140,7 +152,7 @@ Object.assign(SHEETS, {
       try {
         const list = await rest('members?select=user_id,name,role&order=role');
         if (!$('people-list')) return;
-        $('people-list').innerHTML = list.map((m) => `<div class="row card"><span><b>${esc(m.name)}</b><br><small>${esc(ROLES[m.role])}</small></span>${m.role === 'owner' ? '' : `<button type="button" data-do="unlink" data-id="${esc(m.user_id)}">Remove</button>`}</div>`).join('');
+        $('people-list').innerHTML = `<div class="actions">${delButton('invites', '', 'Cancel unused invite links')}</div>` + list.map((m) => `<div class="row card"><span><b>${esc(m.name)}</b><br><small>${esc(ROLES[m.role])}</small></span>${m.role === 'owner' ? '' : `<button type="button" class="danger" data-do="unlink" data-id="${esc(m.user_id)}">Remove</button>`}</div>`).join('');
       } catch (err) { if ($('people-list')) $('people-list').textContent = err.message; }
     } },
 });
@@ -154,6 +166,6 @@ document.addEventListener('click', async (ev) => {
       $('link').select();
       try { await navigator.clipboard.writeText($('link').value); } catch { document.execCommand('copy'); }
       toast('Link copied');
-    } else { b.disabled = true; await rest('rpc/remove_member', { body: { who: b.dataset.id } }); openSheet('logins'); }
+    } else { if (!sure(b)) return; b.disabled = true; await rest('rpc/remove_member', { body: { who: b.dataset.id } }); openSheet('logins'); }
   } catch (err) { b.disabled = false; toast(err.message); }
 });
