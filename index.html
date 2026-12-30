@@ -51,6 +51,8 @@ label.inline{display:flex;gap:8px;align-items:center;font-weight:400}
 .task.done .title{color:var(--muted)}
 .task .more{flex:none;width:48px}
 .list-button{display:block;width:100%;text-align:left}
+.list-button[hidden]{display:none}
+.row>button.danger{border:1.5px solid var(--bad);color:var(--bad);min-height:40px;padding:4px 12px;flex:none}
 .struck{text-decoration:line-through;opacity:.65}
 dl{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin-top:8px}dt{color:var(--muted)}dd{text-align:right;font-variant-numeric:tabular-nums}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
