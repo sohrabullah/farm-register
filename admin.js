@@ -33,7 +33,8 @@ Object.assign(SHEETS, {
         ${asking.length ? `<h2>Forgot password (${asking.length})</h2>${asking.map((a) => open('person', a.user_id, a.name, ACCOUNT_TYPES[a.type] + ' · ' + a.phone, a.status)).join('')}` : ''}
         <h2>Payments to check (${toCheck.length})</h2>${toCheck.map((p) => open('check', p.id, `${names[p.user_id] || '?'}: ${money(Number(p.amount))}`, `${p.purpose === 'app_fee' ? 'App fee' : 'Investment'} · ${p.method} · ID ${p.trx_ref}`, p.status)).join('') || '<small>None.</small>'}
         <div class="actions"><button type="button" data-do="open" data-sheet="prices">Fees and rules</button><button type="button" data-do="open" data-sheet="paylist">Payment accounts</button></div>
-        <h2>All customers</h2>${others.filter((a) => a.type !== 'admin').map((a) => open('person', a.user_id, a.name, ACCOUNT_TYPES[a.type] + ' · ' + a.phone, a.status)).join('') || '<small>None yet.</small>'}
+        <h2>All customers</h2><input id="find" type="search" aria-label="Search customers" placeholder="Search by name or mobile">
+        <div id="customers">${others.filter((a) => a.type !== 'admin').map((a) => open('person', a.user_id, a.name, ACCOUNT_TYPES[a.type] + ' · ' + a.phone, a.status)).join('') || '<small>None yet.</small>'}</div>
         <h2>Decided payments</h2>${decided.map((p) => open('check', p.id, `${names[p.user_id] || '?'}: ${money(Number(p.amount))}`, `${when(p.created_at)} · ID ${p.trx_ref}`, p.status)).join('') || '<small>None yet.</small>'}`;
     }) },
 
@@ -48,6 +49,10 @@ Object.assign(SHEETS, {
         <div class="actions">${a.status !== 'approved' ? answer('approved', 'Approve', 'primary') : answer('blocked', 'Block', 'danger')}${a.status === 'pending' ? answer('rejected', 'Refuse', 'danger') : ''}</div>`;
       html += `${asked ? `<p class="note">This customer asked for a new password on ${esc(when(asked.asked_at))}.</p>` : ''}
         <div class="actions"><button type="button" data-do="open" data-sheet="reset" data-id="${esc(id)}">Reset password</button>${asked ? `<button type="button" data-adm="noreset" data-id="${esc(id)}">Ignore request</button>` : ''}</div>`;
+      if (a.status !== 'approved' && a.type !== 'admin') {
+        html += `<div class="actions"><button type="button" class="danger" data-adm="delaccount" data-two="1" data-id="${esc(id)}">Delete this account</button></div>
+          <small>Only for accounts with no money and no farm records. The person could sign up again with the same email.</small>`;
+      }
       if (a.type === 'investor') {
         const [pays, entries] = await Promise.all([rest('payments?select=*&user_id=' + eq(id)), rest('investor_entries?select=*&order=created_at.desc&user_id=' + eq(id))]);
         const t = investorTotals(pays, entries);
@@ -89,7 +94,7 @@ Object.assign(SHEETS, {
         <p class="note">A screenshot can be faked. Confirm only after you see this money in your own account.</p>
         ${/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(proof[0]?.image || '') ? `<img class="proof" alt="Payment screenshot" src="${proof[0].image}">` : '<small>No screenshot.</small>'}
         ${['submitted', 'confirmed'].includes(p.status) ? field('why', 'Reason (needed to refuse or cancel)') : ''}
-        <div class="actions">${p.status === 'submitted' ? answer('confirmed', 'Money received: confirm', 'primary') + answer('rejected', 'Refuse', 'danger') : p.status === 'confirmed' ? answer('reversed', 'Cancel this confirmation', 'danger') : ''}</div>`;
+        <div class="actions">${p.status === 'submitted' ? answer('confirmed', 'Money received: confirm', 'primary') + answer('rejected', 'Refuse', 'danger') : p.status === 'confirmed' ? answer('reversed', 'Cancel this confirmation', 'danger') : p.status === 'rejected' ? `<button type="button" class="danger" data-adm="delpayment" data-two="1" data-id="${esc(id)}">Delete this refused payment</button>` : ''}</div>`;
     }) },
 
   prices: { title: () => 'Fees and rules', saveLabel: 'Save', quiet: true,
@@ -114,7 +119,7 @@ Object.assign(SHEETS, {
   notice: { title: () => 'News to customers', saveLabel: 'Send', quiet: true,
     body: () => select('audience', 'Who sees it', [['all', 'All customers'], ['investor', 'Investors only'], ['app', 'Farm app users only']], 'all') +
       '<label for="body">Message (for example: 10 lambs bought today)</label><textarea id="body" rows="4" maxlength="2000"></textarea><h2>Sent</h2>' +
-      (acc.news.map((n) => newsCard(n) + (n.hidden ? '' : `<div class="actions"><button type="button" data-adm="hide" data-id="${esc(n.id)}">Hide this</button></div>`)).join('') || '<small>Nothing yet.</small>'),
+      (acc.news.map((n) => newsCard(n) + `<div class="actions">${n.hidden ? '' : `<button type="button" data-adm="hide" data-id="${esc(n.id)}">Hide this</button>`}<button type="button" class="danger" data-adm="delnotice" data-two="1" data-id="${esc(n.id)}">Delete</button></div>`).join('') || '<small>Nothing yet.</small>'),
     async save() {
       if (val('body').length < 3) throw new Error('Write the message.');
       await rpc('post_notice', { audience: val('audience'), body: val('body') });
@@ -129,7 +134,8 @@ Object.assign(SHEETS, {
       const m = acc.methods.find((x) => x.id === id) || { active: true };
       return field('label', 'Method name (for example Easypaisa)', 'text', m.label || '') + field('atitle', 'Account holder name', 'text', m.title || '') +
         field('number', 'Account or mobile number', 'text', m.number || '') + field('iban', 'IBAN (banks only)', 'text', m.iban || '') +
-        `<label class="inline"><input type="checkbox" id="active" ${m.active ? 'checked' : ''}> Show to customers</label><p class="note">Check every digit. Customers send money to what you write here.</p>`;
+        `<label class="inline"><input type="checkbox" id="active" ${m.active ? 'checked' : ''}> Show to customers</label><p class="note">Check every digit. Customers send money to what you write here.</p>` +
+        (m.id ? `<div class="actions"><button type="button" class="danger" data-adm="delmethod" data-two="1" data-id="${esc(m.id)}">Delete this payment account</button></div>` : '');
     },
     async save(id, fresh) {
       const m = acc.methods.find((x) => x.id === id);
@@ -142,6 +148,12 @@ Object.assign(SHEETS, {
     } },
 });
 
+document.addEventListener('input', (ev) => {
+  if (ev.target.id !== 'find') return;
+  const want = ev.target.value.trim().toLowerCase();
+  for (const card of $('customers').querySelectorAll('.card')) card.hidden = !card.textContent.toLowerCase().includes(want);
+});
+
 // the standard IBAN check digits test, so a typing mistake is caught
 function goodIban(iban) {
   if (!/^PK\d{2}[A-Z]{4}\d{16}$/.test(iban)) return false;
@@ -152,7 +164,7 @@ function goodIban(iban) {
 
 document.addEventListener('click', async (ev) => {
   const b = ev.target.closest('button[data-adm]');
-  if (!b || b.disabled) return;
+  if (!b || b.disabled || (b.dataset.two && !sure(b))) return;
   const { adm: action, id, n } = b.dataset;
   b.disabled = true;
   try {
@@ -171,6 +183,21 @@ document.addEventListener('click', async (ev) => {
       await rpc('add_investor_entry', { entry: n, who: id, kind: val('ikind'), value, note: val('inote') });
       toast('Added');
       openSheet('person', id);
+    } else if (action === 'delaccount') {
+      await rpc('delete_account', { who: id });
+      toast('Account deleted');
+      openSheet('admin');
+    } else if (action === 'delpayment') {
+      await rpc('withdraw_payment', { payment: id });
+      toast('Deleted');
+      openSheet('admin');
+    } else if (action === 'delnotice') {
+      await rpc('delete_notice', { notice: id });
+      await loadAccount(); openSheet('notice');
+    } else if (action === 'delmethod') {
+      await rpc('delete_pay_method', { method_id: id });
+      await loadAccount(); toast('Deleted');
+      openSheet('paylist');
     } else if (action === 'noreset') {
       await rpc('dismiss_reset', { who: id });
       openSheet('admin');
