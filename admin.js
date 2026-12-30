@@ -12,6 +12,8 @@ Object.assign(SHEETS, {
   admin: { title: () => 'Admin panel', body: () => loading,
     after: () => fill(async () => {
       // everything waiting is loaded first, oldest first, so many new sign-ups cannot push a real one out of sight
+      const forgot = await rest('reset_requests?select=user_id,asked_at&order=asked_at&limit=200');
+      const asking = forgot.length ? await rest(`accounts?select=*&user_id=in.(${forgot.map((r) => r.user_id).join(',')})`) : [];
       const [waiting, toCheck, others, decided] = await Promise.all([rest('accounts?select=*&status=eq.pending&order=created_at&limit=200'),
         rest('payments?select=*&status=eq.submitted&order=created_at&limit=200'),
         rest('accounts?select=*&status=in.(approved,rejected,blocked)&order=created_at.desc&limit=500'),
@@ -19,7 +21,7 @@ Object.assign(SHEETS, {
       const owners = [...new Set([...toCheck, ...decided].map((p) => p.user_id))];
       const known = owners.length ? await rest(`accounts?select=user_id,name&user_id=in.(${owners.join(',')})`) : [];
       const names = Object.fromEntries([...known, ...waiting, ...others].map((a) => [a.user_id, a.name]));
-      acc.pending = waiting.length + toCheck.length;
+      acc.pending = waiting.length + toCheck.length + forgot.length;
       const open = (sheetName, id, title, sub, status) => `<button type="button" class="card list-button" data-do="open" data-sheet="${sheetName}" data-id="${esc(id)}">
         <span class="row"><b>${esc(title)}</b>${chipFor(status)}</span><small>${esc(sub)}</small></button>`;
       const [money_in, records] = await Promise.all([rest('payments?select=purpose,amount,status&status=eq.confirmed&limit=1000'), rest('investor_entries?select=*&limit=1000')]);
@@ -28,6 +30,7 @@ Object.assign(SHEETS, {
         ['Investor capital held', money(totals.capital)], ['Investor profit still to pay', money(totals.due)]]);
       return `${overview}<div class="actions"><button type="button" data-do="open" data-sheet="notice">News to customers</button><button type="button" data-adm="csv">Payments list (CSV)</button></div>
         <h2>New sign-ups (${waiting.length})</h2>${waiting.map((a) => open('person', a.user_id, a.name, ACCOUNT_TYPES[a.type] + ' · ' + a.phone, a.status)).join('') || '<small>None.</small>'}
+        ${asking.length ? `<h2>Forgot password (${asking.length})</h2>${asking.map((a) => open('person', a.user_id, a.name, ACCOUNT_TYPES[a.type] + ' · ' + a.phone, a.status)).join('')}` : ''}
         <h2>Payments to check (${toCheck.length})</h2>${toCheck.map((p) => open('check', p.id, `${names[p.user_id] || '?'}: ${money(Number(p.amount))}`, `${p.purpose === 'app_fee' ? 'App fee' : 'Investment'} · ${p.method} · ID ${p.trx_ref}`, p.status)).join('') || '<small>None.</small>'}
         <div class="actions"><button type="button" data-do="open" data-sheet="prices">Fees and rules</button><button type="button" data-do="open" data-sheet="paylist">Payment accounts</button></div>
         <h2>All customers</h2>${others.filter((a) => a.type !== 'admin').map((a) => open('person', a.user_id, a.name, ACCOUNT_TYPES[a.type] + ' · ' + a.phone, a.status)).join('') || '<small>None yet.</small>'}
@@ -37,11 +40,14 @@ Object.assign(SHEETS, {
   person: { title: () => 'Customer', body: () => loading,
     after: (id) => fill(async () => {
       const a = (await rest('accounts?select=*&user_id=' + eq(id)))[0];
+      const asked = (await rest('reset_requests?select=asked_at&user_id=' + eq(id)))[0];
       const answer = (status, label, cls = '') => `<button type="button" class="${cls}" data-adm="account" data-id="${esc(id)}" data-n="${status}">${label}</button>`;
       let html = `<div class="card">${row('Name', a.name)}${row('Mobile', a.phone)}${row('Email', a.email)}${row('Type', ACCOUNT_TYPES[a.type])}${row('Signed up', when(a.created_at))}
         ${row('Accepted rules', 'version ' + a.terms_version)}${a.type === 'investor' ? row('Agreed share', a.agreed_pct + '%') + row('Send money to', a.payout_to || 'not given') : ''}${a.admin_note ? row('Note', a.admin_note) : ''}</div>
         <p>${chipFor(a.status)}</p><div class="actions">${waLink(a.phone, 'WhatsApp this customer')}</div>${field('why', 'Reason (needed to refuse or block)')}
         <div class="actions">${a.status !== 'approved' ? answer('approved', 'Approve', 'primary') : answer('blocked', 'Block', 'danger')}${a.status === 'pending' ? answer('rejected', 'Refuse', 'danger') : ''}</div>`;
+      html += `${asked ? `<p class="note">This customer asked for a new password on ${esc(when(asked.asked_at))}.</p>` : ''}
+        <div class="actions"><button type="button" data-do="open" data-sheet="reset" data-id="${esc(id)}">Reset password</button>${asked ? `<button type="button" data-adm="noreset" data-id="${esc(id)}">Ignore request</button>` : ''}</div>`;
       if (a.type === 'investor') {
         const [pays, entries] = await Promise.all([rest('payments?select=*&user_id=' + eq(id)), rest('investor_entries?select=*&order=created_at.desc&user_id=' + eq(id))]);
         const t = investorTotals(pays, entries);
@@ -53,6 +59,24 @@ Object.assign(SHEETS, {
       }
       return html;
     }) },
+
+  reset: { title: () => 'Reset password', saveLabel: 'I checked: make temporary password', quiet: true,
+    body: () => loading,
+    after: (id) => fill(async () => {
+      const a = (await rest('accounts?select=name,phone&user_id=' + eq(id)))[0];
+      return `<p>First call or WhatsApp <b>${esc(a.phone)}</b> and make sure it is really <b>${esc(a.name)}</b>.</p>
+        <p class="note">Send the password only to this number, never to a different one. Their old password stops working.</p>`;
+    }),
+    async save(id) {
+      const word = await rpc('reset_password', { who: id });
+      const a = (await rest('accounts?select=name,phone&user_id=' + eq(id)))[0];
+      temporary = { word, ...a };
+      return ['resetdone'];
+    } },
+  resetdone: { title: () => 'Temporary password',
+    body: () => (temporary ? `<p>For <b>${esc(temporary.name)}</b>:</p><div class="card"><b style="font-size:22px;letter-spacing:2px" id="temp">${esc(temporary.word)}</b></div>
+      <div class="actions"><button type="button" class="primary" data-acc="copy" data-id="${esc(temporary.word)}">Copy</button>${waLink(temporary.phone, 'Open WhatsApp')}</div>
+      <p><small>It is shown only now. The customer logs in with it and must choose a new password within 24 hours.</small></p>` : '') },
 
   check: { title: () => 'Check payment', body: () => loading,
     after: (id) => fill(async () => {
@@ -147,6 +171,9 @@ document.addEventListener('click', async (ev) => {
       await rpc('add_investor_entry', { entry: n, who: id, kind: val('ikind'), value, note: val('inote') });
       toast('Added');
       openSheet('person', id);
+    } else if (action === 'noreset') {
+      await rpc('dismiss_reset', { who: id });
+      openSheet('admin');
     } else if (action === 'hide') {
       await rpc('hide_notice', { notice: id });
       await loadAccount(); openSheet('notice');
