@@ -2,17 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="no-referrer">
 <title>Farm register</title>
 <meta name="claude:search" content="A phone-friendly farm register for sheep, goats and cattle: keep each animal's record, tick a daily checklist, enter money in and out, and see each partner's share of profit. Also a farm diary, livestock accounts book or Qurbani animal tracker.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://aprcvamdiekqfzbtrfqs.supabase.co" crossorigin>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<meta name="theme-color" content="#2f5d3a">
+<meta name="theme-color" content="#166534">
 <style>
 /* Layout: one column, figures strip on top, five bottom tabs, forms in a bottom sheet */
-:root{--bg:#eef1ea;--card:#fbfcf9;--ink:#1c2419;--muted:#5b6656;--line:#d3dacb;--accent:#2f5d3a;--on-accent:#fff;--good:#1f7a3f;--warn:#8a5a00;--bad:#a92d22;--warn-bg:#fbefd2;--bad-bg:#fbe4e1;--good-bg:#def0e2;--font:"Atkinson Hyperlegible",system-ui,sans-serif;color-scheme:light}
+:root{--bg:#f1f7f0;--card:#ffffff;--ink:#16241a;--muted:#546455;--line:#d5e6d4;--accent:#166534;--on-accent:#fff;--good:#1f7a3f;--warn:#8a5a00;--bad:#a92d22;--warn-bg:#fbefd2;--bad-bg:#fbe4e1;--good-bg:#def0e2;--font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color-scheme:light}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12170f;--card:#1b2217;--ink:#e8ede3;--muted:#9fab98;--line:#313b2b;--accent:#8fc59a;--on-accent:#0f1a11;--good:#7fd094;--warn:#e8bd62;--bad:#f2948a;--warn-bg:#3a2f14;--bad-bg:#40201c;--good-bg:#19351f;color-scheme:dark}}
 :root[data-theme="dark"]{--bg:#12170f;--card:#1b2217;--ink:#e8ede3;--muted:#9fab98;--line:#313b2b;--accent:#8fc59a;--on-accent:#0f1a11;--good:#7fd094;--warn:#e8bd62;--bad:#f2948a;--warn-bg:#3a2f14;--bad-bg:#40201c;--good-bg:#19351f;color-scheme:dark}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -69,24 +70,50 @@ a.button{display:flex;flex:1 1 140px;justify-content:center;align-items:center;m
 #error{color:var(--bad);font-weight:700;margin-top:10px}
 #toast{position:fixed;left:16px;right:16px;top:12px;max-width:528px;margin:0 auto;background:var(--ink);color:var(--bg);border-radius:8px;padding:10px 14px;z-index:3}
 /* small "?" help */
-.q{display:inline-flex;align-items:center;justify-content:center;flex:none;width:18px;height:18px;margin-left:6px;border:1px solid var(--accent);border-radius:50%;color:var(--accent);background:var(--card);font:700 12px/1 system-ui,sans-serif;cursor:help;vertical-align:middle;position:relative}
+.q{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:6px;border-radius:50%;color:#fff;background:#2563eb;font:700 12px/1 system-ui,sans-serif;cursor:help;vertical-align:middle;position:relative;flex:none}
 .q::before{content:'?'}
-.q::after{content:'';position:absolute;inset:-6px}
-button.has-q{position:relative;padding-right:24px}
-.q.corner{position:absolute;top:3px;right:3px;margin:0;width:16px;height:16px;font-size:11px}
-.q.corner::after{inset:-3px}
-nav button.has-q,.seg button.has-q,.row button.has-q{padding-right:4px}
-.row button.has-q,.seg button.has-q{padding-right:22px}
-nav .q.corner{top:2px;right:2px}
-.q[aria-expanded="true"]{background:var(--accent);color:var(--card)}
+.q::after{content:'';position:absolute;inset:-7px}
+.q[aria-expanded="true"]{background:#c2410c}
 #tip{position:fixed;z-index:10;box-sizing:border-box;width:max-content;max-width:min(280px,calc(100vw - 16px));background:var(--ink);color:var(--bg);border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.4;font-weight:400;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 #tip[hidden]{display:none}
 #tip b,#tip span,#tip em{display:block}
 #tip em{margin-top:4px;font-style:normal;opacity:.85}
 input::placeholder,textarea::placeholder{color:var(--muted);opacity:.7}
-.figures div{position:relative}.figures small .q{position:absolute;top:2px;right:2px;margin:0;width:15px;height:15px;font-size:10px}
+/* colour: only style rules, nothing to download. White text sits on dark shades so it stays readable */
+:root{--grad:linear-gradient(135deg,#166534,#0f766e)}
+h1{background:var(--grad);color:#fff;border-radius:14px;padding:12px 14px;box-shadow:0 4px 12px rgba(15,118,110,.25)}
+h1::before{content:'\1F411';margin-right:8px}
+.figures{gap:8px;border:0;background:none}
+.figures div,.figures div:first-child{border:0;border-radius:12px;color:#fff;background:linear-gradient(135deg,#15803d,#166534)}
+.figures div:nth-child(2){background:linear-gradient(135deg,#2563eb,#4338ca)}
+.figures div:nth-child(3){background:linear-gradient(135deg,#c2410c,#9a3412)}
+.figures small{color:#fff}
+h2{border-left:5px solid #ea580c;padding-left:9px}
+#sheet .row>h2,.paper h2{border:0;padding:0}
+.card{border-radius:14px;box-shadow:0 2px 8px rgba(22,101,52,.08)}
+#view .card{border-left:4px solid var(--accent)}
+button{border-radius:12px}
+.actions button{border:2px solid var(--accent);color:var(--accent);font-weight:700}
+.actions button.primary,button.primary{background:var(--grad);border-color:transparent;color:#fff}
+.actions button.danger{border-color:var(--bad);color:var(--bad)}
+input,select,textarea{border-radius:10px;border-width:1.5px}
+input:focus,select:focus,textarea:focus{border-color:var(--accent);background:var(--card)}
+.seg button{border-radius:0}.seg button[aria-pressed="true"]{background:var(--grad);color:#fff}
+.task .tick{border-left:4px solid #2563eb}.task.done .tick{border-left-color:#15803d;background:var(--good-bg)}
+.task.done .box{background:#15803d;border-color:#15803d;color:#fff}
+#sheet{border-top:6px solid var(--accent)}
+nav{box-shadow:0 -3px 12px rgba(0,0,0,.08)}
+nav button{line-height:1.3}
+nav button::before{display:block;font-size:21px;margin-bottom:1px}
+nav button[data-tab="today"]::before{content:'\2705'}
+nav button[data-tab="lambs"]::before{content:'\1F411'}
+nav button[data-tab="money"]::before{content:'\1F4B0'}
+nav button[data-tab="feed"]::before{content:'\1F33E'}
+nav button[data-tab="partners"]::before{content:'\1F91D'}
+nav button[data-tab="forms"]::before{content:'\1F4C4'}
+nav button[data-tab="more"]::before{content:'\2699\FE0F'}
+nav button[aria-current="page"]{background:var(--good-bg)}
 </style>
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
 </head>
 <body>
 <header>
