@@ -1,6 +1,7 @@
 /* ---------- customer accounts: welcome, sign-up, approval, payments, admin (website only) ---------- */
 // The database (db/accounts.sql) enforces every rule. These screens only show what it allows.
 const acc = { me: null, info: null, methods: [], payments: [], entries: [], news: [], pending: 0, asked: false };
+let temporary = null; // shown to the admin once, never saved
 const ACCOUNT_TYPES = { app: 'Farm app user', investor: 'Investor', partner: 'Farm partner login', admin: 'Admin' };
 const STATUS = { pending: 'Waiting', approved: 'Approved', rejected: 'Refused', blocked: 'Blocked', submitted: 'Waiting for check', confirmed: 'Confirmed', reversed: 'Cancelled' };
 const chipFor = (s) => `<span class="chip ${['approved', 'confirmed'].includes(s) ? 'good' : ['pending', 'submitted'].includes(s) ? 'warn' : 'bad'}">${STATUS[s] || esc(s)}</span>`;
@@ -26,8 +27,8 @@ async function loadAccount() {
     acc.payments = await rest('payments?select=*&order=created_at.desc&' + mine);
     if (acc.me.type === 'investor') acc.entries = await rest('investor_entries?select=*&order=created_at.desc&' + mine);
   } else {
-    const [people, pays] = await Promise.all([rest('accounts?select=user_id&status=eq.pending'), rest('payments?select=id&status=eq.submitted')]);
-    acc.pending = people.length + pays.length;
+    const [people, pays, forgot] = await Promise.all([rest('accounts?select=user_id&status=eq.pending'), rest('payments?select=id&status=eq.submitted'), rest('reset_requests?select=user_id')]);
+    acc.pending = people.length + pays.length + forgot.length;
   }
 }
 
@@ -140,6 +141,7 @@ async function gate() {
   }
   try {
     await loadAccount();
+    if (await rpc('must_change_password')) { localStorage.removeItem(CACHE); newPasswordScreen(); return false; }
     const me = acc.me;
     // my_role() is empty when this person or the farm's owner is not approved
     const role = me?.status === 'approved' && me.type !== 'investor' ? await rpc('my_role') : null;
@@ -156,6 +158,13 @@ async function gate() {
     return false;
   }
   return true;
+}
+
+// after the admin gives a temporary password, nothing else opens until it is replaced
+function newPasswordScreen() {
+  screen(`<h2>Choose a new password</h2><p>You signed in with a temporary password. Make your own password now.</p>
+    ${password('password', 'New password (8 or more)', 'new-password')}${password('again', 'New password again', 'new-password')}
+    <div class="actions"><button type="button" class="primary" data-acc="setnew">Save new password</button></div>${ending()}`);
 }
 
 /* ---------- forms ---------- */
@@ -204,7 +213,7 @@ Object.assign(SHEETS, {
   signup: { title: () => 'Sign up', saveLabel: 'Submit', quiet: true, body: () => signupBody(false), save: () => saveSignup(false) },
   finish: { title: () => 'Complete sign-up', saveLabel: 'Submit', quiet: true, body: () => signupBody(true), save: () => saveSignup(true) },
   login: { title: () => 'Log in', saveLabel: 'Log in', quiet: true,
-    body: () => field('email', 'Email', 'email', '', 'autocomplete="username"') + password('password', 'Password', 'current-password') + '<small>Forgot your password? Contact the admin.</small>',
+    body: () => field('email', 'Email', 'email', '', 'autocomplete="username"') + password('password', 'Password', 'current-password') + '<div class="actions"><button type="button" data-acc="forgot">Forgot password?</button></div>',
     async save() {
       if (!val('email') || !$('password').value) throw new Error('Enter your email and password.');
       try { await signIn('old', val('email'), $('password').value); } catch (err) {
@@ -212,6 +221,17 @@ Object.assign(SHEETS, {
       }
       location.reload();
     } },
+  forgot: { title: () => 'Forgot password', saveLabel: 'Ask for a new password', quiet: true,
+    body: () => '<p>Write the email and mobile number you signed up with.</p>' + field('email', 'Email', 'email', '', 'autocomplete="username"') + field('phone', 'Mobile number', 'tel', '', 'placeholder="03XXXXXXXXX" autocomplete="tel"'),
+    async save() {
+      const phone = val('phone').replace(/[\s()-]/g, '');
+      if (!/^\S+@\S+\.\S+$/.test(val('email'))) throw new Error('Write a correct email.');
+      if (!/^\+?\d{10,15}$/.test(phone)) throw new Error('Write a correct mobile number.');
+      if (!cloud) cloud = { ...PROJECT };
+      await call('/rest/v1/rpc/request_reset', { body: { email_address: val('email'), phone_number: phone } });
+      return ['forgotsent'];
+    } },
+  forgotsent: { title: () => 'Request sent', body: () => '<p>If the email and mobile number match an account, the admin now has your request. The admin will contact you on that number with a temporary password.</p>' + help() },
   password: { title: () => 'Change password', saveLabel: 'Change', quiet: true,
     body: () => password('old', 'Current password', 'current-password') + password('password', 'New password (8 or more)', 'new-password') + password('again', 'New password again', 'new-password'),
     async save() {
@@ -341,7 +361,18 @@ document.addEventListener('click', async (ev) => {
       if (!acc.info) await loadInfo();
       openSheet(action);
     } else if (action === 'step') openSheet('tour', id);
-    else if (action === 'password' || action === 'payout') openSheet(action);
+    else if (action === 'password' || action === 'payout' || action === 'forgot') openSheet(action);
+    else if (action === 'setnew') {
+      const next = $('password').value;
+      if (next.length < 8) return toast('The new password needs 8 or more characters.');
+      if (next !== $('again').value) return toast('The two new passwords are not the same.');
+      try { await call('/auth/v1/user', { method: 'PUT', body: { password: next }, token: await token() }); } catch (err) {
+        // already saved on an earlier try: the database check below decides
+        if (!/different from the old/i.test(err.message)) throw err;
+      }
+      await rpc('password_changed');
+      location.reload();
+    }
     else if (action === 'pay') openSheet('pay');
     else if (action === 'choose') openSheet('choose');
     else if (action === 'method') openSheet('send', id);
