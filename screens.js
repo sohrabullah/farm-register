@@ -46,6 +46,44 @@ function write(path, data) {
   return job;
 }
 const entryPath = (e) => `books/${e.date.slice(0, 4)}/entries/${e.id}`;
+async function removeRecord(path) {
+  if (state.role === 'viewer') throw new Error('Your login can only view.');
+  await (queues[path] || Promise.resolve()).catch(() => {}); // a save still on its way finishes first
+  await state.db.doc(path).delete();
+}
+// deleting takes two separate taps, so one slip of the finger cannot do it
+function sure(b) {
+  if (b.dataset.sure) return Date.now() - Number(b.dataset.sure) > 400;
+  const text = b.textContent;
+  b.dataset.sure = Date.now(); b.textContent = 'Tap again to confirm';
+  setTimeout(() => { delete b.dataset.sure; b.textContent = text; }, 6000);
+  return false;
+}
+const delButton = (what, id, label, n = '') => `<button type="button" class="danger" data-do="del" data-what="${what}" data-id="${esc(id)}" data-n="${esc(n)}">${label}</button>`;
+// an animal entered by mistake has only its purchase, nothing after it
+const onlyBought = (id) => {
+  const own = activeEntries(ledger()).filter((e) => e.animalId === id);
+  return own.length === 1 && own[0].type === 'purchase' ? own[0] : null;
+};
+const DELETES = {
+  async animal(id) {
+    const buy = onlyBought(id);
+    if (!buy) throw new Error('This animal has other entries. Cancel them on the Money tab first.');
+    await addEntry({ id: uid(), type: 'reversal', reverses: buy.id, amount: 0, date: today(), note: 'Added by mistake: tag ' + tagOf(id) });
+    closeSheet(); toast('Animal removed. Its price is back in money in hand.');
+  },
+  async weight(id, date) {
+    const a = state.animals[id];
+    await saveAnimal({ ...a, weights: (a.weights || []).filter((w) => w.date !== date) });
+    openSheet('lamb', id);
+  },
+  // the note is marked deleted and no longer shown; its place is kept so follow-up jobs stay matched
+  async health(id, n) {
+    const a = state.animals[id];
+    await saveAnimal({ ...a, health: (a.health || []).map((h, i) => (String(i) === n ? { ...h, deleted: today() } : h)) });
+    openSheet('lamb', id);
+  },
+};
 async function addEntry(entry) {
   const e = { at: Date.now(), ...entry };
   const problem = checkEntry(e, ledger(), settings(), today());
@@ -143,7 +181,7 @@ const VIEWS = {
     return `<div class="actions"><button class="primary" data-do="open" data-sheet="capital">Money received</button>
       <button class="primary" data-do="open" data-sheet="expense">Add expense</button></div>
       <div class="card">${Object.entries(METHODS).map(([k, v]) => `<div class="row"><span class="muted">${v}</span><span class="num">${money(s.byMethod[k] || 0)}</span></div>`).join('')}</div>
-      <h2>All entries</h2>` + (Object.values(state.ledger).some((y) => y.length >= 1000) ? '<p class="note">This year has reached the limit of this version, so totals may be incomplete. Ask for an upgrade before adding more.</p>' : '') + (all.length ? all.map((e) => {
+      <h2>All entries</h2>${cancelledToggle(undone.size)}` + (Object.values(state.ledger).some((y) => y.length >= 1000) ? '<p class="note">This year has reached the limit of this version, so totals may be incomplete. Ask for an upgrade before adding more.</p>' : '') + (all.length ? all.filter((e) => state.showCancelled || (e.type !== 'reversal' && !undone.has(e.id))).map((e) => {
         const what = e.type === 'expense' ? (e.category || 'Expense') : TYPES[e.type];
         const who = e.animalId ? 'Tag ' + tagOf(e.animalId) : e.partnerId ? partnerName(e.partnerId) : e.group ? groupName(e.group) : '';
         const sign = ['capital', 'sale'].includes(e.type) ? '+' : OUTFLOWS.includes(e.type) ? '−' : '';
@@ -165,6 +203,8 @@ const VIEWS = {
       `;
   },
 };
+
+const cancelledToggle = (n) => (n ? `<div class="actions"><button data-do="cancelled">${state.showCancelled ? 'Hide' : 'Show'} cancelled (${n})</button></div>` : '');
 
 function eidChip(info) {
   if (info.scholar) return info.scholar.ok ? '<span class="chip good">Scholar: fit for Qurbani</span>' : '<span class="chip bad">Scholar: not fit</span>';
@@ -229,12 +269,30 @@ const SHEETS = {
         <dt>Share of shared costs</dt><dd>${money(a.shared)}</dd><dt><b>Total cost</b></dt><dd><b>${money(a.cost)}</b></dd>
         ${a.status === 'sold' ? `<dt>Sold for</dt><dd>${money(a.sale)}</dd><dt><b>${a.profit >= 0 ? 'Profit' : 'Loss'}</b></dt><dd><b>${money(Math.abs(a.profit))}</b></dd>` : ''}</dl>
         ${a.status === 'farm' ? `<div class="actions"><button class="primary" data-do="open" data-sheet="sale" data-id="${esc(id)}">Sell</button><button data-do="open" data-sheet="expense" data-id="${esc(id)}">Add expense</button></div>` : ''}
+        <div class="actions"><button data-do="open" data-sheet="editAnimal" data-id="${esc(id)}">Edit details</button></div>
         ${planSection(id, info)}
-        <h2>Weight</h2>${w.map((x) => `<div class="row"><span>${esc(niceDate(x.date))}</span><span>${esc(x.kg)} kg</span></div>`).join('') || '<small>Not weighed yet.</small>'}<div><small>${esc(change)}</small></div>
-        <h2>Health and vet notes</h2>${(info.health || []).map((h) => `<div class="card"><small>${esc(niceDate(h.date))} · ${esc(h.kind)}</small><br>${esc(h.text)}${h.follow ? `<br><small>Follow-up ${esc(niceDate(h.follow))}</small>` : ''}</div>`).join('') || '<small>No notes.</small>'}
+        <h2>Weight</h2>${w.map((x) => `<div class="row"><span>${esc(niceDate(x.date))} · <b>${esc(x.kg)} kg</b></span>${delButton('weight', id, 'Delete', x.date)}</div>`).join('') || '<small>Not weighed yet.</small>'}<div><small>${esc(change)}</small></div>
+        <h2>Health and vet notes</h2>${(info.health || []).map((h, i) => (h.deleted ? '' : `<div class="card"><small>${esc(niceDate(h.date))} · ${esc(h.kind)}</small><br>${esc(h.text)}${h.follow ? `<br><small>Follow-up ${esc(niceDate(h.follow))}</small>` : ''}<div class="actions">${delButton('health', id, 'Delete note', i)}</div></div>`)).join('') || '<small>No notes.</small>'}
         <div class="actions"><button data-do="open" data-sheet="weight" data-id="${esc(id)}">Add weight</button><button data-do="open" data-sheet="health" data-id="${esc(id)}">Add health note</button>
         <button data-do="open" data-sheet="scholar" data-id="${esc(id)}">Record scholar’s check</button>
-        ${a.status === 'farm' ? `<button class="danger" data-do="open" data-sheet="death" data-id="${esc(id)}">Animal died</button>` : ''}</div>`;
+        ${a.status === 'farm' ? `<button class="danger" data-do="open" data-sheet="death" data-id="${esc(id)}">Animal died</button>` : ''}</div>
+        ${onlyBought(id) ? `<h2>Added by mistake?</h2><div class="actions">${delButton('animal', id, 'Remove this animal')}</div><small>Its purchase is cancelled and the price goes back to money in hand.</small>` : ''}`;
+    } },
+  editAnimal: { title: (id) => 'Edit tag ' + tagOf(id), quiet: false,
+    body(id) {
+      const a = state.animals[id] || {};
+      return field('tag', 'Ear tag number', 'text', a.tag) + field('born', 'Born on', 'date', a.born, `max="${today()}"`) +
+        `<label class="inline"><input id="guess" type="checkbox" ${a.guess ? 'checked' : ''}> This birth date is a guess</label>` +
+        select('gender', 'Male or female', [['Male', 'Male'], ['Female', 'Female']], a.gender) + field('breed', 'Breed', 'text', a.breed) + field('seller', 'Bought from', 'text', a.seller);
+    },
+    async save(id) {
+      const tag = val('tag'), bought = books().animals.get(id)?.bought || today();
+      if (!tag) throw new Error('Write the ear tag number.');
+      if ([...books().animals.keys()].some((k) => k !== id && tagOf(k).toLowerCase() === tag.toLowerCase())) throw new Error('Another animal already has this tag.');
+      if (!val('born')) throw new Error('Enter the birth date, or your best guess.');
+      if (val('born') > bought) throw new Error('Birth date is after the buying date.');
+      await saveAnimal({ ...state.animals[id], tag, born: val('born'), guess: $('guess').checked, gender: val('gender'), breed: val('breed'), seller: val('seller') });
+      return ['lamb', id];
     } },
   sale: { title: (id) => 'Sell tag ' + tagOf(id), body: (id) => `<p><small>Cost so far ${money(books().animals.get(id)?.cost || 0)}.</small></p>` + amountField('Sale price in rupees') + dateField() + method() + field('note', 'Buyer name'),
     save: (animalId, id) => addEntry({ id, type: 'sale', animalId, amount: num('amount'), date: val('date'), method: val('method'), note: val('note') }) },
@@ -268,8 +326,8 @@ const SHEETS = {
       if (!e) return '';
       const can = activeEntries(ledger()).some((x) => x.id === id);
       return `<p><b>${esc(TYPES[e.type])}</b> · ${esc(niceDate(e.date))} · ${money(e.amount || 0)}</p><p><small>${esc(e.note)}</small></p>` +
-        (can ? '<p class="note">Entries are never deleted. If this one is wrong, reverse it and enter it again.</p>' + field('why', 'Why is it wrong?') : '');
-    }, saveLabel: 'Reverse this entry',
+        (can ? '<p class="note">Money entries are never erased. If this one is wrong, cancel it and enter it again. Cancelled entries are hidden from the list.</p>' + field('why', 'Why is it wrong?') : '');
+    }, saveLabel: 'Cancel this entry',
     canSave: (id) => activeEntries(ledger()).some((x) => x.id === id),
     save: (target, id) => addEntry({ id, type: 'reversal', reverses: target, amount: 0, date: today(), note: val('why') }) },
   task: { title: (arg) => jobOn(arg).title || 'Job',
@@ -285,7 +343,7 @@ const SHEETS = {
       await saveSettings({ tasks: [...tasks().filter((t) => t.id !== id), { id, slot: val('slot'), title: val('title'), from: today(), until: '', every, date: every === 'day' ? '' : val('first') }] });
     } },
 };
-const ACCOUNT_SHEETS = ['signup', 'finish', 'login', 'forgot', 'password', 'payout', 'send'];
+const ACCOUNT_SHEETS = ['signup', 'finish', 'login', 'forgot', 'password', 'payout', 'send', 'profile'];
 const jobOn = (arg) => dayTasks(arg.split('|')[0]).find((t) => t.id === arg.split('|')[1]) || {};
 
 function payout(type, title) {
@@ -356,6 +414,8 @@ document.addEventListener('click', async (ev) => {
   try {
     if (action === 'open') openSheet(b.dataset.sheet, id);
     else if (action === 'kind') { state.kind = id; render(); }
+    else if (action === 'del') { if (!sure(b)) return; b.disabled = true; await DELETES[b.dataset.what](id, b.dataset.n); }
+    else if (action === 'cancelled') { state.showCancelled = !state.showCancelled; render(); }
     else if (action === 'day') { state.day = addDays(state.day, Number(b.dataset.n)); render(); }
     else if (action === 'tick') await mark(id, dayTasks(state.day).find((t) => t.id === id)?.status === 'done' ? '' : 'done');
     else if (action === 'drop') {
@@ -418,7 +478,7 @@ VIEWS.partners = (s) => {
     <dt>Loss carried</dt><dd>${money(p.loss)}</dd><dt>Capital returned</dt><dd>${money(p.returned)}</dd>
     <dt>Capital now</dt><dd>${money(p.capitalNow)}</dd>
     <dt><b>${p.due < 0 ? 'Taken too much' : 'Profit due now'}</b></dt><dd><b>${money(Math.abs(p.due))}</b></dd></dl>
-    ${p.left ? '' : `<div class="actions">
+    ${p.left ? (partnerUnused(p.id) ? `<div class="actions">${delButton('partner', p.id, 'Delete')}</div>` : '') : `<div class="actions">
       <button data-do="open" data-sheet="distribution" data-id="${esc(p.id)}">Pay profit</button>
       <button data-do="open" data-sheet="reinvest" data-id="${esc(p.id)}">Keep as capital</button>
       <button data-do="open" data-sheet="capital_return" data-id="${esc(p.id)}">Return capital</button>
@@ -431,6 +491,20 @@ VIEWS.partners = (s) => {
     ${[...s.partners].sort((a, b) => (a.left ? 1 : 0) - (b.left ? 1 : 0)).map(card).join('')}
     <h2>Terms history</h2>${cfg.terms.map((t) => `<div class="card"><b>${t.from ? 'Animals bought from ' + esc(niceDate(t.from)) : 'From the start'}</b><br>
       <small>${esc(shareText(t))}. Money loss: ${t.lossRule === 'capital' ? 'by money put in' : 'like profit'}. Reserve ${esc(t.reserve || 0)}%.</small></div>`).join('')}`;
+};
+
+// added by mistake: no money ever recorded and no share in any terms still in use
+const partnerUnused = (id) => !ledger().some((e) => e.partnerId === id) && settings().terms.every((t) => !t.shares[id])
+  && settings().partners.filter((p) => p.id !== id && !p.left).length > 0;
+DELETES.partner = async (id) => {
+  if (!partnerUnused(id)) throw new Error('This partner has a share or money entries, so the record is kept.');
+  const cfg = settings();
+  const partners = cfg.partners.filter((p) => p.id !== id);
+  const terms = cfg.terms.map((t) => { const shares = { ...t.shares }; delete shares[id]; return { ...t, shares }; });
+  const problem = checkSettings({ ...cfg, partners, terms });
+  if (problem) throw new Error(problem);
+  await saveSettings({ partners, terms });
+  closeSheet(); toast('Partner deleted');
 };
 
 const nextStart = () => {
@@ -489,7 +563,7 @@ Object.assign(SHEETS, {
     save: () => saveTerms(settings().partners) },
   partner: { title: (id) => partnerName(id),
     body: (id) => personFields(settings().partners.find((p) => p.id === id)) +
-      `<div class="actions"><button type="button" class="danger" data-do="leave" data-id="${esc(id)}">Mark as left</button></div><small>Possible only after shares are 0% and all money is settled. The record is kept.</small>`,
+      `<div class="actions"><button type="button" class="danger" data-do="leave" data-id="${esc(id)}">Mark as left</button>${partnerUnused(id) ? delButton('partner', id, 'Delete partner') : ''}</div><small>“Mark as left” needs 0% share and all money settled, and keeps the record. “Delete” appears only for a partner added by mistake: 0% share and no money entries.</small>`,
     async save(id) {
       const partners = settings().partners.map((p) => (p.id === id ? { ...p, ...readPerson() } : p));
       const problem = checkSettings({ ...settings(), partners });
@@ -578,6 +652,13 @@ function paperData(type, fields, pick) {
   return data;
 }
 
+DELETES.paper = async (id) => {
+  if (state.papers[id]?.status === 'signed') throw new Error('A signed form is kept.');
+  await removeRecord('papers/' + id);
+  delete state.papers[id];
+  closeSheet(); toast('Form deleted');
+};
+
 Object.assign(SHEETS, {
   newPaper: { saveLabel: 'Make the form',
     title: (arg) => PAPERS[arg.split('|')[0]],
@@ -616,6 +697,7 @@ Object.assign(SHEETS, {
       return `<p>${statusChip(p)} <small>Version ${esc(p.version)}${p.signedOn ? ', signed ' + esc(niceDate(p.signedOn)) : ''}</small></p>
         <div class="actions">${state.downloads ? `<button type="button" class="primary" data-do="pdf" data-id="${esc(id)}">Save PDF to print</button>` : ''}${sendButtons('paper:' + id)}
         ${p.status === 'draft' ? `<button type="button" data-do="open" data-sheet="signPaper" data-id="${esc(id)}">Mark as signed</button><button type="button" class="danger" data-do="cancelPaper" data-id="${esc(id)}">Cancel draft</button>` : ''}
+        ${p.status !== 'signed' ? delButton('paper', id, p.status === 'draft' ? 'Delete draft' : 'Delete for good') : ''}
         <button type="button" data-do="open" data-sheet="newPaper" data-id="${esc(p.type + '|' + id)}">Make new version</button></div>
         <div class="paper">${p.blocks.map((b) => (b.t === 'title' ? `<h2>${esc(b.text)}</h2>` : b.t === 'h' ? `<h3>${esc(b.text)}</h3>` : b.t === 'li' ? `<p class="li">${esc(b.text)}</p>` : b.t === 'sign' ? `<p class="sign">${esc(b.text)}<br>Signature ____________</p>` : b.t === 'note' ? `<p class="note">${esc(b.text)}</p>` : `<p>${esc(b.text)}</p>`)).join('')}</div>`;
     } },
