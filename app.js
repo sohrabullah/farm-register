@@ -5,7 +5,8 @@ const moves = () => Object.values(state.moves).flat();
 const feedName = (id) => state.feeds[id]?.name || '?';
 const amountOf = (q, id) => `${q} ${state.feeds[id]?.unit || ''}`;
 const stock = (id) => stockOf(moves(), ledger(), id);
-const lowFeeds = () => Object.values(state.feeds).filter((f) => f.lowAt > 0 && stock(f.id) <= f.lowAt);
+const shownFeeds = () => Object.values(state.feeds).filter((f) => !f.hidden);
+const lowFeeds = () => shownFeeds().filter((f) => f.lowAt > 0 && stock(f.id) <= f.lowAt);
 
 async function addMove(move) {
   const m = { at: Date.now(), ...move };
@@ -19,7 +20,7 @@ async function saveFeed(f) { await write('feeds/' + f.id, f); state.feeds[f.id] 
 
 const decimal = (id) => { const t = val(id).replace(/,/g, ''); return /^\d+(\.\d{1,2})?$/.test(t) ? Number(t) : NaN; };
 const qtyField = (id) => field('qty', `Quantity (${esc(state.feeds[id]?.unit || 'units')})`, 'text', '', 'inputmode="decimal"');
-const feedSelect = (id) => select('feed', 'Feed', Object.values(state.feeds).map((f) => [f.id, `${f.name} (${f.unit})`]), id);
+const feedSelect = (id) => select('feed', 'Feed', shownFeeds().map((f) => [f.id, `${f.name} (${f.unit})`]), id);
 const feedFields = (f = {}) => field('fname', 'Feed name', 'text', f.name || '') + select('fcat', 'Type', CATS.map((c) => [c, c]), f.category || CATS[0]) +
   field('flow', 'Warn me when stock is at or below', 'text', f.lowAt || '', 'inputmode="decimal"') + field('fplace', 'Where it is kept (optional)', 'text', f.location || '');
 function readFeed() {
@@ -29,20 +30,43 @@ function readFeed() {
   return { name: val('fname'), category: val('fcat'), lowAt: low, location: val('fplace') };
 }
 
+// a feed with no history can be deleted; one with history can only be hidden, once its stock is used up
+function feedRemoval(f, have) {
+  if (f.hidden) return delButton('unhideFeed', f.id, 'Bring back');
+  if (!moves().some((m) => m.feedId === f.id)) return delButton('feed', f.id, 'Delete');
+  return have === 0 ? delButton('hideFeed', f.id, 'Hide') : '';
+}
+Object.assign(DELETES, {
+  async feed(id) {
+    if (moves().some((m) => m.feedId === id)) throw new Error('This feed has history, so it is kept. You can hide it.');
+    await removeRecord('feeds/' + id);
+    delete state.feeds[id];
+    render(); toast('Feed deleted');
+  },
+  async hideFeed(id) { await saveFeed({ ...state.feeds[id], hidden: true }); render(); toast('Feed hidden'); },
+  async unhideFeed(id) { await saveFeed({ ...state.feeds[id], hidden: false }); render(); },
+});
+document.addEventListener('click', (ev) => {
+  if (ev.target.closest('button[data-do="hidden"]')) { state.showHidden = !state.showHidden; render(); }
+});
+
 VIEWS.feed = () => {
-  const feeds = Object.values(state.feeds).sort((a, b) => a.name.localeCompare(b.name));
+  const hidden = Object.values(state.feeds).filter((f) => f.hidden).length;
+  const feeds = Object.values(state.feeds).filter((f) => state.showHidden || !f.hidden).sort((a, b) => a.name.localeCompare(b.name));
   const live = new Set(activeMoves(moves(), ledger()).map((m) => m.id));
-  const history = moves().filter((m) => m.kind !== 'reversal').sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at).slice(0, 60);
+  const off = moves().filter((m) => m.kind !== 'reversal' && !live.has(m.id)).length;
+  const history = moves().filter((m) => m.kind !== 'reversal' && (state.showCancelled || live.has(m.id))).sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at).slice(0, 60);
   const act = (sheet, id, label) => `<button data-do="open" data-sheet="${sheet}" data-id="${esc(id)}">${label}</button>`;
-  return `<div class="actions">${act('newFeed', '', 'New feed')}${feeds.length ? '<button class="primary" data-do="open" data-sheet="feedBuy">Feed bought</button>' : ''}</div>` +
+  return `<div class="actions">${act('newFeed', '', 'New feed')}${shownFeeds().length ? '<button class="primary" data-do="open" data-sheet="feedBuy">Feed bought</button>' : ''}</div>` +
     (feeds.length ? feeds.map((f) => {
       const have = stock(f.id), left = daysLeft(moves(), ledger(), f.id, today());
       return `<div class="card"><div class="row"><h3>${esc(f.name)}</h3><b class="num">${esc(have)} ${esc(f.unit)}</b></div>
         <small>${esc(f.category)}${f.location ? ' · ' + esc(f.location) : ''}${left === null ? '' : ` · about ${left} days left at the recent rate`}</small>
         ${f.lowAt > 0 && have <= f.lowAt ? '<div><span class="chip bad">Low stock</span></div>' : ''}
-        <div class="actions">${act('feedUse', f.id, 'Feed used')}${act('feedGrow', f.id, 'Own fodder added')}${act('feedFix', f.id, 'Waste or count fix')}${act('feedEdit', f.id, 'Edit')}</div></div>`;
+        <div class="actions">${act('feedUse', f.id, 'Feed used')}${act('feedGrow', f.id, 'Own fodder added')}${act('feedFix', f.id, 'Waste or count fix')}${act('feedEdit', f.id, 'Edit')}${feedRemoval(f, have)}</div></div>`;
     }).join('') : '<div class="card">No feed yet. Tap “New feed” and name each kind you store.</div>') +
-    (history.length ? '<h2>Stock history</h2>' + history.map((m) => `<button class="card list-button" data-do="open" data-sheet="move" data-id="${esc(m.id)}">
+    (hidden ? `<div class="actions"><button data-do="hidden">${state.showHidden ? 'Hide' : 'Show'} hidden feeds (${hidden})</button></div>` : '') +
+    (history.length || off ? '<h2>Stock history</h2>' + cancelledToggle(off) + history.map((m) => `<button class="card list-button" data-do="open" data-sheet="move" data-id="${esc(m.id)}">
       <span class="row ${live.has(m.id) ? '' : 'struck'}"><b>${esc(feedName(m.feedId))}</b><span class="num">${['bought', 'grown', 'count_up'].includes(m.kind) ? '+' : '−'}${esc(amountOf(m.qty, m.feedId))}</span></span>
       <small>${esc(FEED_KINDS[m.kind])} · ${esc(niceDate(m.date))}${m.animalId ? ' · Tag ' + esc(tagOf(m.animalId)) : ''}${m.note ? ' · ' + esc(m.note) : ''}${live.has(m.id) ? '' : ' · reversed'}</small></button>`).join('') : '');
 };
@@ -51,7 +75,7 @@ Object.assign(SHEETS, {
   newFeed: { title: () => 'New feed', body: () => feedFields() + select('funit', 'Counted in', UNITS.map((u) => [u, u]), 'kg'),
     async save(_, id) {
       const f = { id, unit: val('funit'), ...readFeed() };
-      if (Object.values(state.feeds).some((x) => x.id !== id && x.name.toLowerCase() === f.name.toLowerCase())) throw new Error('This feed is already listed.');
+      if (Object.values(state.feeds).some((x) => x.id !== id && x.name.toLowerCase() === f.name.toLowerCase())) throw new Error('This feed is already listed. It may be hidden.');
       await saveFeed(f);
     } },
   feedEdit: { title: (id) => 'Edit ' + feedName(id), body: (id) => feedFields(state.feeds[id]),
@@ -79,7 +103,7 @@ Object.assign(SHEETS, {
   feedFix: { title: (id) => 'Waste or count fix: ' + feedName(id),
     body: (id) => `<p><small>In stock: ${esc(amountOf(stock(id), id))}.</small></p>` + select('kind', 'What happened', ['waste', 'count_down', 'count_up'].map((k) => [k, FEED_KINDS[k]]), 'waste') + qtyField(id) + dateField() + field('note', 'Reason'),
     save: (feedId, id) => addMove({ id, feedId, kind: val('kind'), qty: decimal('qty'), date: val('date'), note: val('note') }) },
-  move: { title: () => 'Stock record', saveLabel: 'Reverse this record',
+  move: { title: () => 'Stock record', saveLabel: 'Cancel this record',
     canSave: (id) => activeMoves(moves(), ledger()).some((m) => m.id === id),
     body(id) {
       const m = moves().find((x) => x.id === id);
@@ -103,7 +127,7 @@ const REVIEWS = [
 const onFarm = () => [...books().animals.values()].filter((a) => a.status === 'farm').map((a) => state.animals[a.id]).filter(Boolean);
 
 function followUps() {
-  return onFarm().flatMap((a) => (a.health || []).map((h, i) => h.follow && {
+  return onFarm().flatMap((a) => (a.health || []).map((h, i) => !h.deleted && h.follow && {
     id: `fu-${a.id}-${i}`, every: 'once', date: h.follow, from: '', until: '', slot: 'morning', title: `Vet follow-up for tag ${a.tag} (${h.kind})` }).filter(Boolean));
 }
 const planJobs = () => [...tasks(), ...followUps()];
@@ -171,7 +195,7 @@ function monthBlocks(month) {
   add('li', `Bought ${of('purchase').length}, sold ${of('sale').length}, died ${of('death').length}`);
   const here = [...books().animals.values()].filter((a) => a.status === 'farm');
   if (here.length) add('li', 'On the farm now: ' + Object.entries(SPECIES).map(([k, v]) => [v, here.filter((a) => a.species === k).length]).filter((x) => x[1]).map((x) => `${x[0]} ${x[1]}`).join(', '));
-  for (const a of Object.values(state.animals)) {
+  for (const a of Object.values(state.animals).filter((x) => books().animals.has(x.id))) {
     const w = (a.weights || []).filter((x) => x.date.startsWith(month)).sort((x, y) => x.date.localeCompare(y.date));
     if (w.length > 1) add('li', `Tag ${a.tag}: ${w[0].kg} kg to ${w[w.length - 1].kg} kg`);
   }
@@ -195,6 +219,12 @@ function monthBlocks(month) {
   return b;
 }
 
+DELETES.plan = async (id) => {
+  const a = state.animals[id];
+  await saveAnimal({ ...a, plan: null, planHistory: [...(a.planHistory || []), ...(a.plan ? [{ ...a.plan, replaced: today() }] : [])] });
+  openSheet('lamb', id);
+};
+
 const STAGE_IDS = STAGES.map((_, i) => 'stage' + i);
 function fillStages() {
   if (!$('length')) return;
@@ -205,7 +235,7 @@ function fillStages() {
 document.addEventListener('input', (e) => { if (['length', 'custom', 'start'].includes(e.target.id) && state.sheet?.name === 'plan') fillStages(); });
 
 function planSection(id, info) {
-  const plan = info.plan, button = `<div class="actions"><button type="button" data-do="open" data-sheet="plan" data-id="${esc(id)}">${plan ? 'Change growth plan' : 'Set a growth plan'}</button></div>`;
+  const plan = info.plan, button = `<div class="actions"><button type="button" data-do="open" data-sheet="plan" data-id="${esc(id)}">${plan ? 'Change growth plan' : 'Set a growth plan'}</button>${plan ? delButton('plan', id, 'Remove plan') : ''}</div>`;
   if (!plan) return '<h2>Growth plan</h2><small>No plan yet.</small>' + button;
   const at = stageAt(plan, today());
   const latest = [...(info.weights || [])].sort((a, b) => a.date.localeCompare(b.date)).pop();
