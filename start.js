@@ -122,7 +122,7 @@ async function start() {
     use('mcp').then((m) => { state.mcp = m; render(); }).catch(() => {});
   }
   if (!(await gate())) { clearTimeout(slow); return; }
-  if (cloud?.refresh) state.role = cloud.role;
+  if (cloud?.refresh) { state.role = cloud.role; if (needsAccounts()) state.tab = 'home'; }
   state.db = HOSTED ? (needsAccounts() ? cloudDb() : localDb()) : await use('db').catch(() => null);
   if (HOSTED) state.downloads = browserDownloads;
   if (!state.db) { clearTimeout(slow); return fail(HOSTED ? 'This browser cannot save records. Turn off private browsing and reload.' : 'This page cannot reach its saved records here. Open it from your Claude account, signed in. Nothing can be entered until then.'); }
@@ -132,7 +132,7 @@ async function start() {
     waiting.add(key);
     ref.onSnapshot((snap) => {
       apply(snap); waiting.delete(key);
-      if (!state.ready && !waiting.size) { state.ready = true; clearTimeout(slow); render(); restore(); if (needsAccounts()) askToPay(); return; }
+      if (!state.ready && !waiting.size) { state.ready = true; clearTimeout(slow); render(); restore(); return; }
       render();
     }, () => { if (state.ready) toast('Lost connection to your records.'); else fail('Could not read your records. Reload the page to try again.'); });
   };
