@@ -10,6 +10,9 @@
 <link rel="preconnect" href="https://aprcvamdiekqfzbtrfqs.supabase.co" crossorigin>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Farm">
 <meta name="theme-color" content="#166534">
 <style>
 /* Layout: one column, figures strip on top, five bottom tabs, forms in a bottom sheet */
@@ -52,6 +55,10 @@ label.inline{display:flex;gap:8px;align-items:center;font-weight:400}
 .task .more{flex:none;width:48px}
 .list-button{display:block;width:100%;text-align:left}
 .list-button[hidden]{display:none}
+#install{display:flex;gap:8px;max-width:640px;margin:8px auto 0;padding:0 12px}
+#install[hidden],#install button[hidden]{display:none}
+#install button.primary{flex:1}
+#sheet ol{padding-left:22px}
 .row>button.danger{border:1.5px solid var(--bad);color:var(--bad);min-height:40px;padding:4px 12px;flex:none}
 .struck{text-decoration:line-through;opacity:.65}
 dl{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin-top:8px}dt{color:var(--muted)}dd{text-align:right;font-variant-numeric:tabular-nums}
