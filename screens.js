@@ -35,8 +35,14 @@ function toast(text) {
 
 /* ---------- saving ---------- */
 const queues = {};
+const NOT_ALLOWED = 'Your role cannot change this.';
+const mayWrite = (path) => {
+  if (!state.role) return true;
+  const area = path.startsWith('animals/') ? 'animals' : path.startsWith('days/') ? 'operations' : /^(feeds|stock)\//.test(path) ? 'feed' : path.startsWith('papers/') ? 'documents' : 'finance';
+  return can(area + '.edit') || (area === 'animals' && can('animals.health'));
+};
 function write(path, data) {
-  if (state.role === 'viewer') return Promise.reject(new Error('Your login can only view.'));
+  if (!mayWrite(path)) return Promise.reject(new Error(NOT_ALLOWED));
   const copy = JSON.parse(JSON.stringify(data)); // drops empty values the database refuses
   const job = (queues[path] || Promise.resolve()).catch(() => {}).then(() => Promise.race([
     state.db.doc(path).set(copy),
@@ -47,7 +53,7 @@ function write(path, data) {
 }
 const entryPath = (e) => `books/${e.date.slice(0, 4)}/entries/${e.id}`;
 async function removeRecord(path) {
-  if (state.role === 'viewer') throw new Error('Your login can only view.');
+  if (!mayWrite(path)) throw new Error(NOT_ALLOWED);
   await (queues[path] || Promise.resolve()).catch(() => {}); // a save still on its way finishes first
   await state.db.doc(path).delete();
 }
@@ -94,6 +100,13 @@ async function addEntry(entry) {
   state.ledger[year] = [...(state.ledger[year] || []).filter((x) => x.id !== e.id), e];
 }
 async function saveSettings(patch) {
+  // a manager may change the job list, but never partners, shares or the Eid date
+  if (state.role && !can('finance.edit')) {
+    if (Object.keys(patch).join() !== 'tasks') throw new Error(NOT_ALLOWED);
+    await rest('rpc/save_tasks', { body: { p_tasks: patch.tasks } });
+    state.saved = { ...state.saved, tasks: patch.tasks };
+    return;
+  }
   // a change to the jobs list alone leaves the partner settings exactly as stored
   const next = Object.keys(patch).join() === 'tasks' && state.saved.partners ? { ...state.saved, ...patch }
     : { ...settings(), tasks: state.saved.tasks, history: state.saved.history, ...patch };
@@ -114,11 +127,23 @@ function render() {
   $('f-lambs').textContent = farm.length;
   const left = daysBetween(today(), settings().eidDate);
   $('f-eid').textContent = left >= 0 ? left : 'Passed';
+  tabsForRole();
   for (const b of $('tabs').children) b.setAttribute('aria-current', b.dataset.tab === state.tab ? 'page' : 'false');
   $('view').innerHTML = (HOSTED && needsAccounts() ? banner() : '') + VIEWS[state.tab](s);
   trim($('view'));
 }
 
+// only the tabs this role may use; without accounts the app keeps its simple tabs
+const TAB_PERMS = { today: 'operations.view', lambs: 'animals.view', money: 'finance.view', feed: 'feed.view', partners: 'finance.view', forms: 'documents.view' };
+function tabsForRole() {
+  const roles = Boolean(state.role);
+  const allowed = { home: roles, team: roles && (can('team.manage') || can('tasks.manage')), more: true,
+    ...Object.fromEntries(Object.entries(TAB_PERMS).map(([tab, perm]) => [tab, !roles || can(perm)])) };
+  for (const b of $('tabs').children) b.hidden = !allowed[b.dataset.tab] || (roles && ['partners', 'forms'].includes(b.dataset.tab));
+  document.body.classList.toggle('no-money', roles && !can('finance.view'));
+  const extra = { investors: roles && state.role === 'FARM_ADMIN', myinvest: roles && Boolean(access()?.investor) };
+  if (!(allowed[state.tab] || extra[state.tab])) state.tab = roles ? 'home' : 'today';
+}
 function dayTasks(date) {
   const record = state.days[date]?.items || {};
   const list = planJobs().filter((t) => isDue(t, date))
@@ -172,7 +197,7 @@ const VIEWS = {
       return `<button class="card list-button" data-do="open" data-sheet="lamb" data-id="${esc(a.id)}">
         <span class="row"><b>${esc(SPECIES[a.species])} tag ${esc(info.tag)}</b>${chip}</span>
         <span class="row"><small>${esc(info.breed || 'Breed not written')} · ${esc(info.gender || '')}</small>
-        <small class="num">${a.status === 'farm' ? 'Cost ' + money(a.cost) : a.status === 'sold' ? (a.profit >= 0 ? 'Profit ' : 'Loss ') + money(Math.abs(a.profit)) : 'Loss ' + money(a.cost)}</small></span></button>`;
+        <small class="num">${!can('finance.view') ? '' : a.status === 'farm' ? 'Cost ' + money(a.cost) : a.status === 'sold' ? (a.profit >= 0 ? 'Profit ' : 'Loss ') + money(Math.abs(a.profit)) : 'Loss ' + money(a.cost)}</small></span></button>`;
     }).join('');
   },
   money(s) {
@@ -192,10 +217,13 @@ const VIEWS = {
       }).join('') : '<div class="card">No entries yet. Start with “Money received”.</div>');
   },
   more() {
-    return `<div class="actions"><button data-do="open" data-sheet="eid">Eid date</button>
+    const go = (tab, label) => `<button type="button" data-team="tab" data-id="${tab}">${label}</button>`;
+    const menu = !state.role ? '' : [state.role === 'FARM_ADMIN' ? go('investors', 'Investors') : '', access()?.investor ? go('myinvest', 'My investments') : '',
+      can('finance.view') ? go('partners', 'Partners') : '', can('documents.view') ? go('forms', 'Forms') : ''].join('');
+    return `${menu ? `<div class="actions">${menu}</div>` : ''}<div class="actions"><button data-do="open" data-sheet="eid">Eid date</button>
       <button data-do="open" data-sheet="tasks">Change the daily checklist</button></div>
-      ${state.downloads ? '<h2>Save copies</h2><div class="actions"><button data-do="statement">Account statement (PDF)</button><button data-do="csv">Money list (CSV)</button><button data-do="backup">Full backup</button></div>' : ''}
-      ${sendButtons('statement') ? '<h2>Send the account statement</h2><div class="actions">' + sendButtons('statement') + '</div>' : ''}
+      ${state.downloads && can('finance.view') ? '<h2>Save copies</h2><div class="actions"><button data-do="statement">Account statement (PDF)</button><button data-do="csv">Money list (CSV)</button><button data-do="backup">Full backup</button></div>' : ''}
+      ${can('finance.view') && sendButtons('statement') ? '<h2>Send the account statement</h2><div class="actions">' + sendButtons('statement') + '</div>' : ''}
       ${state.mcp ? '<div class="actions"><button type="button" data-do="drive" data-id="backup">Save backup to Google Drive</button></div>' : ''}
       <div class="card"><label for="restore" style="margin-top:0">Restore from a backup file</label><input id="restore" type="file" accept=".json,application/json"><small>Works only while the register has no money entries or animals.</small></div>
       ${HOSTED && !state.role ? '<p class="note">Records are saved only in this browser on this phone. Save a full backup often.</p>' : ''}
@@ -238,7 +266,7 @@ const SHEETS = {
     body: () => { const l = state.last || {}; return select('species', 'Animal', Object.entries(SPECIES), l.species || 'sheep') + '<small>A calf is added as Cattle.</small>' + field('tag', 'Ear tag number') + field('born', 'Born on (guess if not known)', 'date', '', `max="${today()}"`) +
       '<label class="inline"><input id="guess" type="checkbox" checked> This birth date is a guess</label>' +
       select('gender', 'Male or female', [['Male', 'Male'], ['Female', 'Female']], 'Male') + field('breed', 'Breed', 'text', l.breed || '') +
-      amountField('Price in rupees', l.amount || '') + dateField('Bought on', l.date || today()) + method() + field('seller', 'Bought from', 'text', l.seller || '') + field('kg', 'Weight in kg (optional)', 'text', '', 'inputmode="decimal"'); },
+      (state.role ? locationSelect(l.loc) : '') + amountField('Price in rupees', l.amount || '') + dateField('Bought on', l.date || today()) + method() + field('seller', 'Bought from', 'text', l.seller || '') + field('kg', 'Weight in kg (optional)', 'text', '', 'inputmode="decimal"'); },
     async save(_, id) {
       const tag = val('tag');
       if (!tag) throw new Error('Write the ear tag number.');
@@ -251,9 +279,9 @@ const SHEETS = {
       const entry = { id: 'buy-' + id, type: 'purchase', animalId: id, species, amount: num('amount'), date: val('date'), method: val('method'), note: val('seller'), at: Date.now() };
       const problem = checkEntry(entry, ledger(), settings(), today());
       if (problem) throw new Error(problem);
-      await saveAnimal({ id, species, tag, born: val('born'), guess: $('guess').checked, gender: val('gender'), breed: val('breed'), seller: val('seller'), weights: kg ? [{ date: val('date'), kg }] : [], health: [] });
+      await saveAnimal({ id, species, tag, ...(val('loc') ? { loc: val('loc') } : {}), born: val('born'), guess: $('guess').checked, gender: val('gender'), breed: val('breed'), seller: val('seller'), weights: kg ? [{ date: val('date'), kg }] : [], health: [] });
       await addEntry(entry);
-      state.last = { species, breed: val('breed'), amount: val('amount'), date: val('date'), seller: val('seller') };
+      state.last = { species, loc: val('loc'), breed: val('breed'), amount: val('amount'), date: val('date'), seller: val('seller') };
     } },
   lamb: { title: (id) => SPECIES[speciesOf(state.animals[id])] + ' tag ' + tagOf(id), body(id) {
       const a = books().animals.get(id), info = state.animals[id];
@@ -265,7 +293,7 @@ const SHEETS = {
       const w = [...(info.weights || [])].sort((x, y) => x.date.localeCompare(y.date));
       const change = w.length > 1 && w.at(-1).date > w[0].date ? `${(w.at(-1).kg - w[0].kg).toFixed(1)} kg change in ${daysBetween(w[0].date, w.at(-1).date)} days` : '';
       return `<p>${eidChip(info)}</p><p><small>${advice}${age.months === null ? '' : ` About ${age.months} months old on Eid.`}${info.guess ? ' Birth date is a guess.' : ''} A scholar must also check health and defects.</small></p>
-        <dl><dt>Born</dt><dd>${esc(info.born ? niceDate(info.born) : '?')}</dd><dt>Price</dt><dd>${money(a.price)}</dd><dt>Own expenses</dt><dd>${money(a.own)}</dd>
+        <dl ${can('finance.view') ? '' : 'class="no-money-rows"'}><dt>Born</dt><dd>${esc(info.born ? niceDate(info.born) : '?')}</dd><dt>Price</dt><dd>${money(a.price)}</dd><dt>Own expenses</dt><dd>${money(a.own)}</dd>
         <dt>Share of shared costs</dt><dd>${money(a.shared)}</dd><dt><b>Total cost</b></dt><dd><b>${money(a.cost)}</b></dd>
         ${a.status === 'sold' ? `<dt>Sold for</dt><dd>${money(a.sale)}</dd><dt><b>${a.profit >= 0 ? 'Profit' : 'Loss'}</b></dt><dd><b>${money(Math.abs(a.profit))}</b></dd>` : ''}</dl>
         ${a.status === 'farm' ? `<div class="actions"><button class="primary" data-do="open" data-sheet="sale" data-id="${esc(id)}">Sell</button><button data-do="open" data-sheet="expense" data-id="${esc(id)}">Add expense</button></div>` : ''}
@@ -283,7 +311,7 @@ const SHEETS = {
       const a = state.animals[id] || {};
       return field('tag', 'Ear tag number', 'text', a.tag) + field('born', 'Born on', 'date', a.born, `max="${today()}"`) +
         `<label class="inline"><input id="guess" type="checkbox" ${a.guess ? 'checked' : ''}> This birth date is a guess</label>` +
-        select('gender', 'Male or female', [['Male', 'Male'], ['Female', 'Female']], a.gender) + field('breed', 'Breed', 'text', a.breed) + field('seller', 'Bought from', 'text', a.seller);
+        select('gender', 'Male or female', [['Male', 'Male'], ['Female', 'Female']], a.gender) + field('breed', 'Breed', 'text', a.breed) + field('seller', 'Bought from', 'text', a.seller) + (state.role ? locationSelect(a.loc) : '');
     },
     async save(id) {
       const tag = val('tag'), bought = books().animals.get(id)?.bought || today();
@@ -291,7 +319,7 @@ const SHEETS = {
       if ([...books().animals.keys()].some((k) => k !== id && tagOf(k).toLowerCase() === tag.toLowerCase())) throw new Error('Another animal already has this tag.');
       if (!val('born')) throw new Error('Enter the birth date, or your best guess.');
       if (val('born') > bought) throw new Error('Birth date is after the buying date.');
-      await saveAnimal({ ...state.animals[id], tag, born: val('born'), guess: $('guess').checked, gender: val('gender'), breed: val('breed'), seller: val('seller') });
+      await saveAnimal({ ...state.animals[id], ...($('loc') ? { loc: val('loc') } : {}), tag, born: val('born'), guess: $('guess').checked, gender: val('gender'), breed: val('breed'), seller: val('seller') });
       return ['lamb', id];
     } },
   sale: { title: (id) => 'Sell tag ' + tagOf(id), body: (id) => `<p><small>Cost so far ${money(books().animals.get(id)?.cost || 0)}.</small></p>` + amountField('Sale price in rupees') + dateField() + method() + field('note', 'Buyer name'),
@@ -343,7 +371,6 @@ const SHEETS = {
       await saveSettings({ tasks: [...tasks().filter((t) => t.id !== id), { id, slot: val('slot'), title: val('title'), from: today(), until: '', every, date: every === 'day' ? '' : val('first') }] });
     } },
 };
-const ACCOUNT_SHEETS = ['signup', 'finish', 'login', 'forgot', 'password', 'payout', 'send', 'profile'];
 const jobOn = (arg) => dayTasks(arg.split('|')[0]).find((t) => t.id === arg.split('|')[1]) || {};
 
 function payout(type, title) {
@@ -372,7 +399,7 @@ function openSheet(name, arg) {
   state.sheet = { name, arg, id: uid() };
   const kept = state.sheet;
   const title = typeof def.title === 'function' ? def.title(arg) : def.title;
-  const canSave = def.save && maySheet(name) && (state.role !== 'viewer' || ACCOUNT_SHEETS.includes(name) || name === 'month') && (!def.canSave || def.canSave(arg));
+  const canSave = def.save && maySheet(name) && maySave(name) && (!def.canSave || def.canSave(arg));
   $('sheet').innerHTML = `<div class="row"><h2 style="margin:0">${esc(title)}</h2><button data-do="close">Close</button></div>
     <form id="form">${def.body(arg)}<p id="error" role="alert"></p>
     ${canSave ? `<div class="actions"><button type="submit" class="primary" id="save">${def.saveLabel || 'Save'}</button></div>` : ''}</form>`;
