@@ -75,7 +75,7 @@ function gateScreen() {
     <div class="actions"><button type="button" class="primary" data-acc="finish">Complete sign-up</button></div>${ending()}`);
   if (me.status === 'pending') return screen(`<h2>Waiting for approval</h2><p>Thank you, ${esc(me.name)}. The admin will check your sign-up. You can use the app after approval.</p>
     <p><small>Account: ${esc(ACCOUNT_TYPES[me.type])}<br>Sent: ${esc(when(me.created_at))}</small></p>
-    <div class="actions"><button type="button" class="primary" data-acc="refresh">Check again</button></div>${ending()}`);
+    <div class="actions"><button type="button" class="primary" data-acc="refresh">Check again</button><button type="button" data-acc="profile">Edit my details</button></div>${ending()}`);
   if (me.status !== 'approved') return screen(`<h2>${me.status === 'blocked' ? 'Account blocked' : 'Sign-up not approved'}</h2>
     <p>${esc(me.admin_note || 'Please contact the admin.')}</p>${ending()}`);
   if (me.terms_version < acc.info.terms_version) return screen(`<h2>The rules have changed</h2><div class="card terms">${esc(acc.info.terms)}</div>
@@ -100,13 +100,15 @@ const entryLine = (e, gone) => {
 };
 const payLine = (p) => `<div class="card"><div class="row"><b>${p.purpose === 'app_fee' ? 'App fee' : 'Investment'} ${money(Number(p.amount))}</b>${chipFor(p.status)}</div>
   <small>${esc(when(p.created_at))} · ${esc(acc.methods.find((m) => m.id === p.method)?.label || p.method)} · ID ${esc(p.trx_ref)}${p.admin_note ? '<br>' + esc(p.admin_note) : ''}</small>
-  ${p.status === 'confirmed' ? `<div class="actions"><button type="button" data-acc="receipt" data-id="${esc(p.id)}">Receipt (PDF)</button></div>` : ''}</div>`;
+  ${p.status === 'confirmed' ? `<div class="actions"><button type="button" data-acc="receipt" data-id="${esc(p.id)}">Receipt (PDF)</button></div>` : ''}
+  ${p.status === 'submitted' ? `<div class="actions"><button type="button" class="danger" data-acc="withdraw" data-two="1" data-id="${esc(p.id)}">Cancel this payment</button></div>` : ''}
+  ${p.status === 'rejected' ? '<div class="actions"><button type="button" data-acc="pay">Send again</button></div>' : ''}</div>`;
 
 function investorScreen() {
   const t = investorTotals(acc.payments, acc.entries);
   screen(`<h2>Your investment</h2><p><small>${esc(acc.me.name)} · your share: ${esc(acc.me.agreed_pct)}% of realised net profit. Profit is not guaranteed.</small></p>
     ${figures([['Confirmed money in', money(t.put)], ['Capital still invested', money(t.capital)], ['Profit share earned', money(t.profit)], ['Profit paid to you', money(t.paid)], ['Profit waiting', money(t.due)]])}
-    <div class="actions"><button type="button" class="primary" data-acc="pay">Pay / add money</button><button type="button" data-acc="payout">Where to send my money</button></div>
+    <div class="actions"><button type="button" class="primary" data-acc="pay">Pay / add money</button><button type="button" data-acc="payout">Where to send my money</button><button type="button" data-acc="profile">Edit my details</button></div>
     ${acc.news.length ? '<h2>News</h2>' + acc.news.slice(0, 5).map(newsCard).join('') : ''}
     <h2>Your payments</h2>${acc.payments.map(payLine).join('') || '<small>No payments yet.</small>'}
     <h2>Profit and money returned</h2>${acc.entries.map((e) => entryLine(e, t.gone)).join('') || '<small>Nothing yet. Profit appears after animals are sold.</small>'}
@@ -251,6 +253,14 @@ Object.assign(SHEETS, {
     body: () => field('to', 'Method, account name and number', 'text', acc.me.payout_to, 'maxlength="200" placeholder="Easypaisa, my name, 03XXXXXXXXX"'),
     async save() { await rpc('set_payout', { details: val('to') }); acc.me.payout_to = val('to'); toast('Saved'); } },
 
+  profile: { title: () => 'My details', quiet: true,
+    body: () => field('myname', 'Full name', 'text', acc.me.name, 'autocomplete="name"') + field('phone', 'Mobile number', 'tel', acc.me.phone, 'autocomplete="tel"') +
+      `<p><small>Email: ${esc(cloud.email)}. The admin uses your mobile number if you forget your password.</small></p>`,
+    async save() {
+      await rpc('set_profile', { full_name: val('myname'), phone_number: val('phone').replace(/[\s()-]/g, '') });
+      location.reload();
+    } },
+
   pay: { title: () => 'Payment',
     body: () => (acc.me.type === 'app'
       ? `<p>To use the app for your farm, please pay <b>${money(Number(acc.info.app_fee))}</b>.</p>`
@@ -355,14 +365,14 @@ const TOUR_UR = () => {
 
 document.addEventListener('click', async (ev) => {
   const b = ev.target.closest('button[data-acc]');
-  if (!b) return;
+  if (!b || (b.dataset.two && !sure(b))) return;
   const { acc: action, id } = b.dataset;
   try {
     if (['signup', 'login', 'finish', 'tour'].includes(action)) {
       if (!acc.info) await loadInfo();
       openSheet(action);
     } else if (action === 'step') openSheet('tour', id);
-    else if (action === 'password' || action === 'payout' || action === 'forgot') openSheet(action);
+    else if (['password', 'payout', 'forgot', 'profile'].includes(action)) openSheet(action);
     else if (action === 'setnew') {
       const next = $('password').value;
       if (next.length < 8) return toast('The new password needs 8 or more characters.');
@@ -375,6 +385,14 @@ document.addEventListener('click', async (ev) => {
       location.reload();
     }
     else if (action === 'pay') openSheet('pay');
+    else if (action === 'withdraw') {
+      b.disabled = true;
+      await rpc('withdraw_payment', { payment: id });
+      await loadAccount();
+      if (state.sheet) closeSheet();
+      if (state.gate) investorScreen(); else render();
+      toast('Payment cancelled. If you already sent the money, send the proof again.');
+    }
     else if (action === 'choose') openSheet('choose');
     else if (action === 'method') openSheet('send', id);
     else if (action === 'copy') {
@@ -395,7 +413,7 @@ document.addEventListener('click', async (ev) => {
       await browserDownloads.save({ filename: `farm-backup-${today()}.json`, data: JSON.stringify({ made: new Date().toISOString(), settings: all['settings/main'] || {},
         ledger: list('books/'), animals: byId('animals/'), days: Object.fromEntries(list('days/').map((d) => [d.date, d])), papers: byId('papers/'), feeds: byId('feeds/'), moves: list('stock/') }) });
     }
-  } catch (err) { toast(err.message); }
+  } catch (err) { b.disabled = false; toast(err.message); }
 });
 
 function accountCard() {
@@ -403,6 +421,6 @@ function accountCard() {
     <div class="actions">${isAdmin() ? '<button class="primary" data-do="open" data-sheet="admin">Admin panel</button>' : ''}
     ${acc.me.type === 'app' ? '<button data-do="open" data-sheet="mypayments">My payments</button>' : ''}
     ${state.role === 'owner' ? '<button data-do="open" data-sheet="invite">Add partner login</button><button data-do="open" data-sheet="logins">Who can sign in</button>' : ''}
-    <button type="button" data-acc="password">Change password</button><button type="button" data-acc="tour">Tour</button><button data-do="signout">Sign out</button>
+    <button type="button" data-acc="profile">Edit my details</button><button type="button" data-acc="password">Change password</button><button type="button" data-acc="tour">Tour</button><button data-do="signout">Sign out</button>
     ${isAdmin() ? '' : '<button data-do="open" data-sheet="news">News</button>' + waLink(acc.info?.help_phone, 'Help on WhatsApp')}</div></div>`;
 }
