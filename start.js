@@ -1,3 +1,45 @@
+/* ---------- install on the phone like any other app (website only) ---------- */
+let installPrompt = null;
+const installed = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const applePhone = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// a link opened inside one of these apps cannot be installed from there
+const insideAnotherApp = () => /FBAN|FBAV|FB_IAB|Instagram|WhatsApp|; wv\)/i.test(navigator.userAgent);
+const LATER = 'lambfarm-install-later';
+const putOff = () => { try { return Date.now() - Number(localStorage.getItem(LATER)) < 7 * 864e5; } catch { return false; } };
+
+function installSteps() {
+  if (insideAnotherApp()) return `<p>First open this page in <b>${applePhone() ? 'Safari' : 'Chrome'}</b>: tap the menu <b>⋮</b> or <b>…</b> and choose “Open in browser”. Then tap Install app again.</p>`;
+  if (applePhone()) return '<ol><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button (square with an arrow).</li><li>Choose <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>.</li></ol>';
+  return '<ol><li>Open this page in <b>Chrome</b>.</li><li>Tap the menu <b>⋮</b> at the top right.</li><li>Choose <b>Install app</b> or <b>Add to Home screen</b>.</li><li>Tap <b>Install</b>.</li></ol>';
+}
+
+if (HOSTED) {
+  SHEETS.install = { title: () => 'Install the app',
+    body: () => installSteps() + '<p class="note">Then open it from the new icon on your phone and log in. It needs internet to save your records.</p>' };
+  const bar = document.createElement('div');
+  bar.id = 'install';
+  bar.hidden = true;
+  bar.innerHTML = '<button type="button" class="primary" id="install-now">Install app on this phone</button><button type="button" id="install-later">Later</button>';
+  $('view').before(bar);
+  // always offered before login; after “Later” it stays on the More screen only
+  const offer = () => { bar.hidden = installed() || (putOff() && state.tab !== 'more' && !document.body.classList.contains('gate')); $('install-later').hidden = putOff(); };
+  new MutationObserver(offer).observe($('view'), { childList: true });
+  window.addEventListener('beforeinstallprompt', (ev) => { ev.preventDefault(); installPrompt = ev; offer(); });
+  window.addEventListener('appinstalled', () => { installPrompt = null; bar.hidden = true; toast('Installed. Find the new icon on your phone.'); });
+  $('install-now').addEventListener('click', async () => {
+    if (!installPrompt) return openSheet('install');
+    const ask = installPrompt;
+    installPrompt = null;
+    ask.prompt();
+    await ask.userChoice;
+  });
+  $('install-later').addEventListener('click', () => {
+    try { localStorage.setItem(LATER, String(Date.now())); } catch { /* shown again next time */ }
+    offer();
+  });
+  offer();
+}
+
 /* ---------- saving on this phone, used only by the hosted website ---------- */
 function localDb() {
   const prefix = 'lambfarm:', subs = [];
