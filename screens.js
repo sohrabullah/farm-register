@@ -285,7 +285,7 @@ const SHEETS = {
       await saveSettings({ tasks: [...tasks().filter((t) => t.id !== id), { id, slot: val('slot'), title: val('title'), from: today(), until: '', every, date: every === 'day' ? '' : val('first') }] });
     } },
 };
-const ACCOUNT_SHEETS = ['signup', 'finish', 'login', 'password', 'payout', 'send'];
+const ACCOUNT_SHEETS = ['signup', 'finish', 'login', 'forgot', 'password', 'payout', 'send'];
 const jobOn = (arg) => dayTasks(arg.split('|')[0]).find((t) => t.id === arg.split('|')[1]) || {};
 
 function payout(type, title) {
