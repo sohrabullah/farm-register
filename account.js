@@ -18,15 +18,16 @@ const loadInfo = async () => {
 
 async function loadAccount() {
   const mine = 'user_id=eq.' + cloud.userId;
-  acc.me = (await rest('accounts?select=*&' + mine))[0] || null;
-  acc.info = (await rest('public_info?select=*&id=eq.1'))[0];
+  // asked together, so a slow mobile network is waited for only once
+  const [people, shared] = await Promise.all([rest('accounts?select=*&' + mine), rest('public_info?select=*&id=eq.1')]);
+  acc.me = people[0] || null;
+  acc.info = shared[0];
   if (acc.me?.status !== 'approved') return;
-  acc.methods = await rest('pay_methods?select=*&order=sort');
-  acc.news = await rest('notices?select=*&order=created_at.desc&limit=30');
-  if (!isAdmin()) {
-    acc.payments = await rest('payments?select=*&order=created_at.desc&' + mine);
-    if (acc.me.type === 'investor') acc.entries = await rest('investor_entries?select=*&order=created_at.desc&' + mine);
-  } else {
+  const list = (table) => rest(table + '?select=*&order=created_at.desc&' + mine);
+  [acc.methods, acc.news, acc.payments, acc.entries] = await Promise.all([rest('pay_methods?select=*&order=sort'),
+    rest('notices?select=*&order=created_at.desc&limit=30'), isAdmin() ? acc.payments : list('payments'),
+    acc.me.type === 'investor' ? list('investor_entries') : acc.entries]);
+  if (isAdmin()) {
     const [people, pays, forgot] = await Promise.all([rest('accounts?select=user_id&status=eq.pending'), rest('payments?select=id&status=eq.submitted'), rest('reset_requests?select=user_id')]);
     acc.pending = people.length + pays.length + forgot.length;
   }
@@ -140,8 +141,8 @@ async function gate() {
     return false;
   }
   try {
-    await loadAccount();
-    if (await rpc('must_change_password')) { localStorage.removeItem(CACHE); newPasswordScreen(); return false; }
+    const [, mustChange] = await Promise.all([loadAccount(), rpc('must_change_password')]);
+    if (mustChange) { localStorage.removeItem(CACHE); newPasswordScreen(); return false; }
     const me = acc.me;
     // my_role() is empty when this person or the farm's owner is not approved
     const role = me?.status === 'approved' && me.type !== 'investor' ? await rpc('my_role') : null;
