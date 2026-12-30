@@ -1,5 +1,5 @@
 // keeps a copy of the app so it opens at once and without internet; a new version is fetched in the background
-const CACHE = 'lambfarm-a7c0092757';
+const CACHE = 'lambfarm-23814b09a9';
 const FILES = ['./', 'index.html', 'rules.js', 'screens.js', 'app.js', 'cloud.js', 'account.js', 'admin.js', 'help.js', 'start.js', 'manifest.webmanifest', 'icon.svg'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys()
