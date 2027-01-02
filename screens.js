@@ -109,7 +109,8 @@ async function saveSettings(patch) {
   }
   // a change to the jobs list alone leaves the partner settings exactly as stored
   const next = Object.keys(patch).join() === 'tasks' && state.saved.partners ? { ...state.saved, ...patch }
-    : { ...settings(), tasks: state.saved.tasks, history: state.saved.history, ...patch };
+    : { ...settings(), tasks: state.saved.tasks, history: state.saved.history,
+      farmAt: state.saved.farmAt, feedPrices: state.saved.feedPrices, medPrices: state.saved.medPrices, ...patch };
   await write('settings/main', next);
   state.saved = JSON.parse(JSON.stringify(next));
 }
@@ -141,7 +142,7 @@ function tabsForRole() {
     ...Object.fromEntries(Object.entries(TAB_PERMS).map(([tab, perm]) => [tab, !roles || can(perm)])) };
   for (const b of $('tabs').children) b.hidden = !allowed[b.dataset.tab] || (roles && ['partners', 'forms'].includes(b.dataset.tab));
   document.body.classList.toggle('no-money', roles && !can('finance.view'));
-  const extra = { investors: roles && state.role === 'FARM_ADMIN', myinvest: roles && Boolean(access()?.investor) };
+  const extra = { investors: roles && state.role === 'FARM_ADMIN', myinvest: roles && Boolean(access()?.investor), medicines: true, feeding: true, bazar: true };
   if (!(allowed[state.tab] || extra[state.tab])) state.tab = roles ? 'home' : 'today';
 }
 function dayTasks(date) {
@@ -220,7 +221,8 @@ const VIEWS = {
     const go = (tab, label) => `<button type="button" data-team="tab" data-id="${tab}">${label}</button>`;
     const menu = !state.role ? '' : [state.role === 'FARM_ADMIN' ? go('investors', 'Investors') : '', access()?.investor ? go('myinvest', 'My investments') : '',
       can('finance.view') ? go('partners', 'Partners') : '', can('documents.view') ? go('forms', 'Forms') : ''].join('');
-    return `${menu ? `<div class="actions">${menu}</div>` : ''}<div class="actions"><button data-do="open" data-sheet="eid">Eid date</button>
+    return `<div class="actions">${go('medicines', 'Medicines')}${go('feeding', 'Feeding planner')}${go('bazar', 'Bazar and prices')}</div>
+      ${menu ? `<div class="actions">${menu}</div>` : ''}<div class="actions"><button data-do="open" data-sheet="eid">Eid date</button>
       <button data-do="open" data-sheet="tasks">Change the daily checklist</button></div>
       ${state.downloads && can('finance.view') ? '<h2>Save copies</h2><div class="actions"><button data-do="statement">Account statement (PDF)</button><button data-do="csv">Money list (CSV)</button><button data-do="backup">Full backup</button></div>' : ''}
       ${can('finance.view') && sendButtons('statement') ? '<h2>Send the account statement</h2><div class="actions">' + sendButtons('statement') + '</div>' : ''}
@@ -401,7 +403,7 @@ function openSheet(name, arg) {
   const title = typeof def.title === 'function' ? def.title(arg) : def.title;
   const canSave = def.save && maySheet(name) && maySave(name) && (!def.canSave || def.canSave(arg));
   $('sheet').innerHTML = `<div class="row"><h2 style="margin:0">${esc(title)}</h2><button data-do="close">Close</button></div>
-    <form id="form">${def.body(arg)}<p id="error" role="alert"></p>
+    <form id="form" novalidate>${def.body(arg)}<p id="error" role="alert"></p>
     ${canSave ? `<div class="actions"><button type="submit" class="primary" id="save">${def.saveLabel || 'Save'}</button></div>` : ''}</form>`;
   // only the Save button may submit, so the Enter key never presses another button
   $('sheet').querySelectorAll('button:not(#save)').forEach((b) => { b.type = 'button'; });
@@ -418,6 +420,7 @@ document.addEventListener('submit', async (ev) => {
   const { name, arg, id } = state.sheet;
   const button = $('save');
   if (!button || button.disabled) return;
+  if (!checkForm(name)) return; // marks the boxes; nothing typed is lost
   button.disabled = true; $('error').textContent = '';
   try {
     const then = await SHEETS[name].save(arg, id);
@@ -425,7 +428,9 @@ document.addEventListener('submit', async (ev) => {
     if (then) openSheet(...then);
   } catch (err) {
     button.disabled = false;
-    $('error').textContent = err.message === 'timeout' || err.code ? 'Could not confirm the save. Check your internet, then press Save again.' : err.message;
+    const unsure = err.message === 'timeout' || err.code;
+    $('error').textContent = unsure ? 'Could not confirm the save. Check your internet, then press Save again.' : err.message;
+    if (!unsure && !err.offline) pointAt(err.message);
   }
 });
 

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self' https://*.supabase.co https://routing.openstreetmap.de; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="no-referrer">
 <title>Farm register</title>
 <meta name="claude:search" content="A phone-friendly farm register for sheep, goats and cattle: keep each animal's record, tick a daily checklist, enter money in and out, and see each partner's share of profit. Also a farm diary, livestock accounts book or Qurbani animal tracker.">
@@ -81,6 +81,48 @@ img.proof{display:block;max-width:100%;border:1px solid var(--line);border-radiu
 a.button{display:flex;flex:1 1 140px;justify-content:center;align-items:center;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--good);font-weight:700;text-decoration:none;padding:8px 14px}
 .urdu{line-height:2.1;text-align:right}
 #error{color:var(--bad);font-weight:700;margin-top:10px}
+#error ul{font-weight:400;font-size:14px;padding-left:20px;margin-top:4px}
+input.invalid,select.invalid,textarea.invalid{border:2px solid var(--bad);background:var(--bad-bg)}
+input[type=checkbox].invalid{outline:2px solid var(--bad)}
+.field-error{display:block;color:var(--bad);font-weight:700;margin-top:4px}
+.field-error::before{content:'\26A0';margin-right:6px}
+/* medicines, feeding, bazar */
+.picks,.ticks{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.picks button{min-height:40px;padding:4px 12px;font-size:14px}
+.picks button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.ticks label.inline{margin:0;flex:1 1 140px;min-height:36px}
+.bad-note{background:var(--bad-bg);color:var(--bad)}
+table.ration{width:100%;border-collapse:collapse;margin:8px 0}
+table.ration th,table.ration td{text-align:left;padding:5px 4px;border-bottom:1px solid var(--line);vertical-align:top;font-size:14px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin:8px 0;text-align:center}
+.cal b{font-size:12px;color:var(--muted)}
+.cal button{padding:0;min-width:0;min-height:44px;position:relative}
+.cal button.has-event{background:var(--warn-bg);color:var(--warn);font-weight:700}
+.cal button.is-today{border:2px solid var(--accent)}
+.cal button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
+.cal i{position:absolute;right:3px;bottom:1px;font-style:normal;font-size:11px;font-weight:700}
+#map{position:relative;height:340px;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:#e5e3df;touch-action:none;margin-top:8px;cursor:grab}
+#map .layer{position:absolute;inset:0}
+#map img{position:absolute;width:256px;height:256px;max-width:none;user-select:none;pointer-events:none}
+#map svg{position:absolute;left:0;top:0}
+#map polyline{fill:none;stroke:#1d4ed8;stroke-width:5;stroke-linejoin:round;stroke-linecap:round}
+#map polyline.other{stroke:#64748b;stroke-width:4;opacity:.7}
+#map .pin{fill:#c2410c;stroke:#fff;stroke-width:2}
+#map .pin.chosen{fill:#1d4ed8}
+#map .home{fill:#15803d;stroke:#fff;stroke-width:2}
+#map .touch{fill:transparent}
+#map text{font:700 12px system-ui,sans-serif;fill:#111;stroke:#fff;stroke-width:3;paint-order:stroke}
+#map .zoom{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px}
+#map .zoom button{width:44px;padding:0;font-size:20px;background:#fff;color:#111}
+.credit{display:block;font-size:11px}
+.credit a,.card a,p a,small a{color:var(--accent)}
+.card a.button{color:var(--good)}
+ol.steps{padding-left:22px}ol.steps li{margin:6px 0}
+svg.chart{width:100%;height:auto}
+svg.chart polyline{fill:none;stroke:var(--accent);stroke-width:2.5}
+svg.chart circle{fill:var(--accent)}
+svg.chart text{font-size:10px;fill:var(--muted)}
+b.up{color:var(--good)}b.down{color:var(--bad)}
 #toast{position:fixed;left:16px;right:16px;top:12px;max-width:528px;margin:0 auto;background:var(--ink);color:var(--bg);border-radius:8px;padding:10px 14px;z-index:3}
 /* small "?" help */
 .q{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:6px;border-radius:50%;color:#fff;background:#2563eb;font:700 12px/1 system-ui,sans-serif;cursor:help;vertical-align:middle;position:relative;flex:none}
@@ -111,6 +153,7 @@ button{border-radius:12px}
 .actions button.danger{border-color:var(--bad);color:var(--bad)}
 input,select,textarea{border-radius:10px;border-width:1.5px}
 input:focus,select:focus,textarea:focus{border-color:var(--accent);background:var(--card)}
+input.invalid:focus,select.invalid:focus,textarea.invalid:focus{border-color:var(--bad);background:var(--bad-bg);outline-color:var(--bad)}
 .seg button{border-radius:0}.seg button[aria-pressed="true"]{background:var(--grad);color:#fff}
 .task .tick{border-left:4px solid #2563eb}.task.done .tick{border-left-color:#15803d;background:var(--good-bg)}
 .task.done .box{background:#15803d;border-color:#15803d;color:#fff}
@@ -147,6 +190,7 @@ nav button[aria-current="page"]{background:var(--good-bg)}
 <div id="veil" hidden><div id="sheet" role="dialog" aria-modal="true"></div></div>
 <div id="toast" role="status" hidden></div>
 <script src="rules.js"></script>
+<script src="guide.js"></script>
 <script src="screens.js"></script>
 <script src="app.js"></script>
 <script src="cloud.js"></script>
@@ -154,6 +198,9 @@ nav button[aria-current="page"]{background:var(--good-bg)}
 <script src="team.js"></script>
 <script src="invest.js"></script>
 <script src="admin.js"></script>
+<script src="care.js"></script>
+<script src="market.js"></script>
+<script src="validate.js"></script>
 <script src="help.js"></script>
 <script src="start.js"></script>
 </body>

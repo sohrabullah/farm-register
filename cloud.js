@@ -122,7 +122,7 @@ const SHEET_PERMS = { capital: 'finance.edit', expense: 'finance.edit', buy: 'fi
   capital_return: 'finance.edit', entry: 'finance.view', eid: 'finance.edit', addPartner: 'finance.edit', shares: 'finance.edit', partner: 'finance.edit', weight: 'animals.health', health: 'animals.health',
   scholar: 'animals.edit', editAnimal: 'animals.edit', lamb: 'animals.view', plan: 'animals.edit', task: 'operations.edit', tasks: 'tasks.manage', newFeed: 'feed.edit', feedEdit: 'feed.edit',
   feedBuy: 'finance.edit', feedGrow: 'feed.edit', feedUse: 'feed.edit', feedFix: 'feed.edit', move: 'feed.view', newPaper: 'documents.edit', signPaper: 'documents.edit', paper: 'documents.view',
-  month: 'finance.view', email: 'finance.view' };
+  month: 'finance.view', email: 'finance.view', feedPrices: 'finance.edit' };
 // opening is one thing, saving another
 const SAVE_PERMS = { entry: 'finance.edit', move: 'feed.edit', paper: 'documents.edit' };
 const maySheet = (name) => !SHEET_PERMS[name] || can(SHEET_PERMS[name]);
